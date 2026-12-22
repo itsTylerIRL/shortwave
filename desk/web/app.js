@@ -1,5 +1,6 @@
 'use strict';
-const BASE = '/apps/shortwave';
+/* the same page serves the owner and, on public links, everyone else */
+const WEB = !!document.body.dataset.web, BASE = WEB ? '/shortwave' : '/apps/shortwave';
 const $ = (s, e = document) => e.querySelector(s);
 function h(tag, a = {}, ...kids) {
   const e = document.createElement(tag);
@@ -14,7 +15,7 @@ const PATHS = {
   play: 'M4 2l10 6-10 6z', pause: 'M3 2h4v12H3zM9 2h4v12H9z', next: 'M2 2l8 6-8 6zM11 2h3v12h-3z', prev: 'M14 2L6 8l8 6zM2 2h3v12H2z',
   heart: 'M8 14.2L1.9 8.1a3.7 3.7 0 015.2-5.2l.9.9.9-.9a3.7 3.7 0 015.2 5.2z', talk: 'M1.5 2h13v9H8l-3.8 3v-3H1.5z', down: 'M7 1h2v7l2.8-2.8 1.4 1.4L8 11.8 2.8 6.6l1.4-1.4L7 8zM2 13h12v2H2z',
   up: 'M7 11V4.6L4.2 7.4 2.8 6 8 .8 13.2 6l-1.4 1.4L9 4.6V11zM2 13h12v2H2z', x: 'M3.4 2L8 6.6 12.6 2 14 3.4 9.4 8l4.6 4.6-1.4 1.4L8 9.4 3.4 14 2 12.6 6.6 8 2 3.4z',
-  pen: 'M11.3 1.3l3.4 3.4-9 9L1.5 14.5l.8-4.2z', ear: 'M8 2a7 7 0 00-7 7v4h4V8H3a5 5 0 0110 0h-2v5h4V9a7 7 0 00-7-7z', image: 'M1 2h14v12H1zm2 2v6l3-3 3 3 2-2 2 2V4z',
+  pen: 'M11.3 1.3l3.4 3.4-9 9L1.5 14.5l.8-4.2z', globe: 'M8 1a7 7 0 100 14A7 7 0 008 1zM3.1 7A5 5 0 016 3.4 10 10 0 005 7zm3.4 0C6.700 5 7.300 3.500 8 2.700 8.700 3.500 9.300 5 9.500 7zM11 7a10 10 0 00-1-3.600A5 5 0 0112.900 7zM3.100 9H5a10 10 0 001 3.600A5 5 0 013.100 9zm3.400 0h3c-.2 2-.8 3.500-1.500 4.300C7.300 12.500 6.700 11 6.500 9zM11 9h1.900a5 5 0 01-2.900 3.600A10 10 0 0011 9z', ear: 'M8 2a7 7 0 00-7 7v4h4V8H3a5 5 0 0110 0h-2v5h4V9a7 7 0 00-7-7z', image: 'M1 2h14v12H1zm2 2v6l3-3 3 3 2-2 2 2V4z',
 };
 function icon(n) { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.setAttribute('viewBox', '0 0 16 16'); s.setAttribute('class', 'i'); s.setAttribute('aria-hidden', 'true'); const p = document.createElementNS(s.namespaceURI, 'path'); p.setAttribute('d', PATHS[n]); s.append(p); return s; }
 const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
@@ -36,7 +37,9 @@ function toast(t) { const e = h('div', { class: 'toast' }, t); $('#toasts').appe
 /* ---- the ship ---- */
 const api = (p, body) => fetch(`${BASE}/api/${p}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
 async function act(o) {
+  if (WEB && !S.me) { if (o.do !== 'heard') askLogin(); return false; }
   let r; try { r = await api('act', o); } catch { toast('Your ship isn’t answering'); return false; }
+  if (WEB) { if (r.ok) refresh(); else toast(r.status === 403 ? `${short(S.host)} isn’t taking that from you` : 'http ' + r.status); return r.ok; }
   if (r.status === 403) location.reload();
   if (!r.ok) toast(r.status === 400 ? 'Your ship wouldn’t take that' : 'http ' + r.status);
   return r.ok;
@@ -48,7 +51,8 @@ async function loadS3() {
   return S3 = { ...c['storage-update'].configuration, ...k['storage-update'].credentials };
 }
 
-const S = { ship: '', mine: new Map(), subs: new Map(), blocked: [], pals: [], files: {} };
+/* ship: whose page this is, if it's ours. me: who's looking */
+const S = { ship: '', me: '', host: '', station: false, web: { front: false, open: [] }, mine: new Map(), subs: new Map(), blocked: [], pals: [], files: {} };
 const byId = ts => new Map(ts.map(t => [t.id, t]));
 const tracksOf = who => who === S.ship ? S.mine : (S.subs.get(who) || {}).tracks || new Map();
 const find = (who, id) => tracksOf(who).get(id);
@@ -56,14 +60,20 @@ const newest = l => l.sort((a, b) => b.t.at - a.t.at);
 const list = who => newest([...tracksOf(who).values()].map(t => ({ who, t })));
 const feed = () => newest([S.ship, ...[...S.subs].filter(([, s]) => s.follow).map(([p]) => p)].flatMap(list));
 async function loadState() {
+  if (WEB) {
+    const id = webId(), r = await fetch(`${BASE}/api/state${id ? '/' + id : ''}`); if (!r.ok) throw new Error('http ' + r.status);
+    const j = await r.json(); Object.assign(S, { me: j.me || '', host: j.host, station: j.station });
+    S.subs = new Map([[j.host, { follow: false, status: 'live', tracks: byId(j.tracks) }]]); return;
+  }
   const r = await fetch(BASE + '/api/state'); if (r.status === 403) return location.reload();
   const j = await r.json();
-  Object.assign(S, { ship: j.ship, mine: byId(j.mine), blocked: j.blocked, pals: j.pals, files: j.files });
+  Object.assign(S, { ship: j.ship, me: j.ship, web: j.web, mine: byId(j.mine), blocked: j.blocked, pals: j.pals, files: j.files });
   S.subs = new Map(Object.entries(j.subs).map(([p, s]) => [p, { ...s, tracks: byId(s.tracks) }]));
 }
 /* the same changes +apply makes on the ship */
 function take(f) {
   if (f.refused) return toast(`${f.refused} turned that down`);
+  if (f.web) { S.web = f.web; return render(); }
   if (f.blocked) { S.blocked = f.blocked; return render(); }
   if (f.off) { S.subs.delete(f.off); return render(); }
   if (f.sub) { S.subs.set(f.ship, { ...f.sub, tracks: byId(f.sub.tracks) }); return render(); }
@@ -77,6 +87,18 @@ function take(f) {
   if (u.kind === 'like') t.likes = [...t.likes.filter(p => p !== u.who), ...(u.on ? [u.who] : [])];
   if (u.kind === 'plays') t.plays = u.n;
   for (const c of CARDS) if (c.who === f.ship && c.id === u.id) c.fill();
+}
+/* visitors have no channel: look again after each change, and now and then */
+async function refresh() { const n = tracksOf(S.host).size; try { await loadState(); } catch { return; } if (tracksOf(S.host).size !== n) return render(); for (const c of CARDS) c.fill(); }
+/* logging in with a ship: eyre's eauth, in a small window so the music plays on */
+function askLogin() {
+  const i = h('input', { class: 'inp mono', name: 'name', placeholder: '~sampel-palnet', autocomplete: 'off', autocapitalize: 'off', 'aria-label': 'Your ship' });
+  const d = h('dialog', { class: 'login', onclose: () => d.remove() }, h('form', { method: 'post', action: '/~/login', target: 'sw-login', onsubmit: e => {
+    i.value = '~' + i.value.trim().toLowerCase().replace(/^~/, ''); if (!isShip(i.value)) { e.preventDefault(); return toast('That isn’t a ship'); }
+    window.open('', 'sw-login', 'popup,width=520,height=720'); setTimeout(() => d.close());
+  } }, h('p', {}, 'Log in with your Urbit ship to like and comment.'), i, h('input', { type: 'hidden', name: 'eauth', value: '' }), h('input', { type: 'hidden', name: 'redirect', value: '/shortwave/signed-in' }),
+    h('div', { class: 'acts' }, h('button', { class: 'btn', type: 'button', onclick: () => d.close() }, 'Cancel'), h('button', { class: 'btn red' }, 'Log in'))));
+  document.body.append(d); d.showModal(); i.focus();
 }
 /* live updates, over an eyre channel */
 function listen() {
@@ -194,11 +216,12 @@ matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => WAVE
 
 /* ---- pieces ---- */
 const CARDS = new Set();
-const href = (who, id) => `#/${who}${id ? '/' + id : ''}`;
+const href = (who, id) => !WEB ? `#/${who}${id ? '/' + id : ''}` : who !== S.host ? null : id ? `${BASE}/${id}` : S.station ? BASE : null;
 const cover = (who, t) => { const box = h('span', { class: 'art' }), src = web(t.art); if (src) box.append(h('img', { alt: '', loading: 'lazy', referrerPolicy: 'no-referrer', src, onerror: () => box.replaceChildren(sigil(who)) })); else box.append(sigil(who)); return box; };
 /* where a new comment goes: where you're listening, or the start */
 const spot = (who, id) => isOn(who, id) ? Math.floor(A.currentTime * 1000) : 0;
 function sayBox(who, id) {
+  if (WEB && !S.me) return h('button', { class: 'inp ask', onclick: askLogin }, 'Log in to comment');
   let pos = null; // held from the first keystroke, so typing doesn't drift
   const i = h('input', { class: 'inp', placeholder: 'Comment', maxLength: 500, autocomplete: 'off', 'aria-label': 'Comment', oninput: () => { if (!i.value) pos = null; else pos ??= spot(who, id); } });
   return h('form', { onsubmit: async e => {
@@ -209,8 +232,8 @@ function sayBox(who, id) {
   } }, i);
 }
 function likeBtn(who, id) {
-  const b = h('button', { onclick: () => { const t = find(who, id); if (t) act({ do: 'like', ship: who, id, on: !t.likes.includes(S.ship) }); } });
-  b._fill = t => { const on = t.likes.includes(S.ship); b.className = on ? 'liked' : ''; b.setAttribute('aria-pressed', on); b.setAttribute('aria-label', 'Like'); b.title = t.likes.slice(0, 20).join(' '); b.replaceChildren(icon('heart'), String(t.likes.length || '')); };
+  const b = h('button', { onclick: () => { const t = find(who, id); if (t) act({ do: 'like', ship: who, id, on: !t.likes.includes(S.me) }); } });
+  b._fill = t => { const on = t.likes.includes(S.me); b.className = on ? 'liked' : ''; b.setAttribute('aria-pressed', on); b.setAttribute('aria-label', 'Like'); b.title = t.likes.slice(0, 20).join(' '); b.replaceChildren(icon('heart'), String((t.nlikes ?? t.likes.length) || '')); };
   return b;
 }
 function byline(who, t) { return h('div', { class: 'by ell' }, t.artist ? t.artist + ' · ' : '', h('a', { class: 'mono', href: href(who) }, short(who)), ' · ' + ago(t.at)); }
@@ -223,6 +246,11 @@ function card(who, id, queue) {
   CARDS.add(c); return c;
 }
 
+/* public links. off: only ships on Shortwave see it */
+function copy(t) { const no = () => prompt('Link', t); navigator.clipboard ? navigator.clipboard.writeText(t).then(() => toast('Link copied'), no) : no(); }
+function linkBtns(on, set, path, held) {
+  return [h('button', { class: 'btn', disabled: held, 'aria-pressed': String(on), title: held ? 'Your whole page is public' : '', onclick: () => act({ ...set, on: !on }) }, icon('globe'), on ? 'Public' : 'Private'), on ? h('button', { class: 'btn', onclick: () => copy(location.origin + path) }, 'Copy link') : null];
+}
 /* ---- pages ---- */
 const none = (...k) => h('div', { class: 'none' }, ...k);
 const tune = p => h('button', { class: 'btn', onclick: () => { location.hash = href(p); } }, sigil(p, 18), h('span', { class: 'mono' }, short(p)));
@@ -238,7 +266,7 @@ function pageFeed(v) {
 function pageShip(v, who) {
   const s = S.subs.get(who), mine = who === S.ship, l = list(who), q = () => list(who).map(inQueue), blocked = S.blocked.includes(who);
   v.append(h('div', { class: 'who' }, sigil(who, 44), h('div', { class: 'grow' }, h('h1', { class: 'ell', title: who }, short(who)), h('div', { class: 'dim' }, `${freq(who)} MHz · ${l.length} track${l.length === 1 ? '' : 's'}`)),
-    mine ? h('a', { class: 'btn', href: '#/share' }, icon('up'), 'Share') : [h('button', { class: 'btn' + (s && s.follow ? '' : ' red'), onclick: () => s && s.follow ? (location.hash = '#/', act({ do: 'unfollow', ship: who })) : act({ do: 'follow', ship: who }) }, s && s.follow ? 'Unfollow' : 'Follow'),
+    WEB ? null : mine ? [linkBtns(S.web.front, { do: 'station' }, '/shortwave'), h('a', { class: 'btn', href: '#/share' }, icon('up'), 'Share')] : [h('button', { class: 'btn' + (s && s.follow ? '' : ' red'), onclick: () => s && s.follow ? (location.hash = '#/', act({ do: 'unfollow', ship: who })) : act({ do: 'follow', ship: who }) }, s && s.follow ? 'Unfollow' : 'Follow'),
       h('button', { class: 'btn', onclick: () => act({ do: blocked ? 'unblock' : 'block', ship: who }) }, blocked ? 'Unblock' : 'Block')]));
   if (!mine && !s && !tries) v.append(none(h('button', { class: 'btn', onclick: () => act({ do: 'peek', ship: who }) }, 'Tune in')));
   else if (!mine && (!s || s.status === 'wait')) v.append(none(`Waiting for ${short(who)}. They may be offline, or not have %shortwave.`));
@@ -250,15 +278,16 @@ function pageTrack(v, who, id) {
   const get = () => find(who, id), t = get();
   if (!t) { const s = S.subs.get(who); return v.append(none(who !== S.ship && (!s || s.status === 'wait') ? `Waiting for ${short(who)}.` : 'That track is gone.')); }
   const q = () => list(who).map(inQueue), w = wave(get, { who, id, pins: true, queue: q }), like = likeBtn(who, id), ears = h('span', { class: 'mono' }), cm = h('div', { class: 'cmts' }), mine = who === S.ship;
-  v.append(h('article', { class: 'big' }, cover(who, t), h('div', {},
+  v.append(...[h('article', { class: 'big' }, cover(who, t), h('div', {},
     h('div', { class: 'head' }, playBtn(who, id, q), h('div', { class: 'grow' }, h('h2', {}, t.title), byline(who, t))), w.el,
     h('div', { class: 'foot' }, like, ears, h('span', { class: 'grow' }), h('span', { class: 'mono' }, bytes(t.size)), h('a', { href: web(t.audio) || null, download: '', target: '_blank', rel: 'noopener noreferrer', 'aria-label': 'Download', title: 'Download' }, icon('down')),
       mine ? [h('a', { href: `#/edit/${id}`, 'aria-label': 'Edit', title: 'Edit' }, icon('pen')), h('button', { 'aria-label': 'Delete', title: 'Delete', onclick: () => remove(id) }, icon('x'))] : null))),
-    t.about ? h('p', { class: 'about' }, t.about) : null, h('div', { class: 'foot' }, sayBox(who, id)), cm);
+    mine ? h('div', { class: 'who links' }, linkBtns(S.web.front || S.web.open.includes(id), { do: 'publish', id }, '/shortwave/' + id, S.web.front)) : null,
+    t.about ? h('p', { class: 'about' }, t.about) : null, h('div', { class: 'foot' }, sayBox(who, id)), cm].filter(Boolean));
   const c = { who, id, fill() {
     const t = get(); if (!t) return; like._fill(t); ears.textContent = t.plays ? `${t.plays} ship${t.plays === 1 ? '' : 's'} listened` : '';
     cm.replaceChildren(...t.comments.map(c => h('div', { class: 'cmt' }, sigil(c.who), h('div', { class: 'grow' }, h('a', { class: 'mono', href: href(c.who), title: c.who }, short(c.who)), ' ', h('button', { class: 'at', onclick: () => play(who, id, c.pos, q()) }, mmss(c.pos)), h('span', { class: 'dim' }, ' · ' + ago(c.at)), h('p', {}, c.text)),
-      mine || c.who === S.ship ? h('button', { class: 'x', 'aria-label': 'Delete comment', onclick: () => act({ do: 'uncomment', ship: who, id, cid: c.id }) }, icon('x')) : null)));
+      mine || c.who === S.me ? h('button', { class: 'x', 'aria-label': 'Delete comment', onclick: () => act({ do: 'uncomment', ship: who, id, cid: c.id }) }, icon('x')) : null)));
     w.pins(); w.draw(); w.tick();
   } };
   CARDS.add(c);
@@ -346,7 +375,7 @@ function pageEdit(v, id) {
   v.append(h('div', { class: 'draft' }, artPick(d), h('div', { class: 'f' }, h('div', { class: 'two' }, field(d, 'title', 'Title'), field(d, 'artist', 'Artist')), field(d, 'about', 'About', true), h('div', { class: 'acts' }, h('span', { class: 'grow' }), h('a', { class: 'btn', href: href(S.ship, id), onclick: () => { EDIT = null; } }, 'Cancel'), save))));
 }
 for (const e of ['dragover', 'dragleave', 'drop']) addEventListener(e, x => {
-  if (![...x.dataTransfer?.types || []].includes('Files')) return;
+  if (WEB || ![...x.dataTransfer?.types || []].includes('Files')) return;
   x.preventDefault(); document.body.classList.toggle('over', e === 'dragover');
   if (e === 'drop') { const f = [...x.dataTransfer.files]; if (route()[0] !== 'share') location.hash = '#/share'; addFiles(f); }
 });
@@ -355,7 +384,13 @@ for (const e of ['dragover', 'dragleave', 'drop']) addEventListener(e, x => {
 /* every ship has its own place on the band, 2.3 to 26.1 MHz */
 const freq = p => { let n = 2166136261; for (const c of p) n = Math.imul(n ^ c.charCodeAt(0), 16777619) >>> 0; return (2.3 + n % 4760 * .005).toFixed(3); };
 let lastSet = '';
+function drawWebSet() {
+  if (lastSet === (lastSet = S.host + S.me)) return;
+  $('#set').replaceChildren(h('div', { class: 'face' }, h('a', { class: 'brand', href: href(S.host) }, 'Shortwave'), h('div', { class: 'dial' }, h('div', { class: 'scale' }, h('a', { class: 'stn on', href: href(S.host), title: S.host }, h('b', {}, freq(S.host)), h('span', { class: 'ell' }, short(S.host))), h('i', { class: 'needle', style: 'left:3px' }))),
+    h('div', { class: 'knobs' }, S.me ? h('span', { class: 'mono', title: S.me }, short(S.me)) : h('button', { class: 'btn', onclick: askLogin }, 'Log in'))));
+}
 function drawSet() {
+  if (WEB) return drawWebSet();
   const [a] = route(), at = a.startsWith('~') ? a : a === '' ? '' : null;
   const stns = [S.ship, ...S.subs.keys()].sort((x, y) => freq(x) - freq(y)), key = JSON.stringify([at, stns.map(p => [p, S.subs.get(p)?.status])]);
   if (key !== lastSet) {
@@ -390,12 +425,13 @@ addEventListener('keydown', e => {
 });
 
 /* ---- where we are ---- */
-const route = () => { const r = location.hash.replace(/^#\/?/, '').split('/'); return r[0].startsWith('~') && !isShip(r[0]) ? [''] : r; };
+const webId = () => +(location.pathname.match(/^\/shortwave\/(\d+)/) || [])[1] || 0;
+const route = () => { if (WEB) return webId() ? [S.host, String(webId())] : [S.host]; const r = location.hash.replace(/^#\/?/, '').split('/'); return r[0].startsWith('~') && !isShip(r[0]) ? [''] : r; };
 /* looks at a ship are dropped when we look at another, maybe from another window.
    ask again once if that happens here; more and two windows would fight over it */
 let lastAt = null, tries = 0;
 function render() {
-  const [a, b] = route(), v = $('#view'), here = location.hash, moved = here !== lastAt;
+  const [a, b] = route(), v = $('#view'), here = WEB ? location.pathname : location.hash, moved = here !== lastAt;
   // an update arriving mid-sentence shouldn't eat the sentence
   const f = document.activeElement, typed = !moved && f && f.matches('.foot .inp') && f.value ? { n: [...document.querySelectorAll('.foot .inp')].indexOf(f), v: f.value } : null;
   if (!moved && a === 'share' && f && f.matches('.draft .inp')) { clearTimeout(render.z); render.z = setTimeout(render, 700); return drawSet(); }
@@ -411,4 +447,10 @@ function render() {
   if (typed) { const i = document.querySelectorAll('.foot .inp')[typed.n]; if (i) { i.value = typed.v; i.focus(); } }
 }
 addEventListener('hashchange', render);
-loadState().then(() => { render(); listen(); }).catch(() => $('#view').append(none('Your ship isn’t answering.')));
+if (WEB) { // move between tracks without stopping the music
+  addEventListener('popstate', render);
+  addEventListener('click', e => { const a = e.target.closest && e.target.closest('a[href^="/shortwave"]'); if (!a || e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDefault(); if (a.pathname !== location.pathname) history.pushState(null, '', a.pathname); render(); });
+  new BroadcastChannel('shortwave').onmessage = () => loadState().then(render);
+  setInterval(() => { if (!document.hidden) refresh(); }, 30000);
+}
+loadState().then(() => { render(); if (!WEB) listen(); }).catch(() => $('#view').append(none('Your ship isn’t answering.')));

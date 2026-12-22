@@ -7,6 +7,7 @@ Share music from your own Urbit ship. Upload mp3 and wav files to your S3 bucket
 - **Your bucket holds the files.** Uploads go straight from the browser to the S3 bucket in `%storage`, the one Tlon uses. The ship keeps the titles, waveforms, likes and comments.
 - **Every ship is a station.** Type a ship to look at its tracks; follow it to keep it on the dial and in your feed. New tracks, likes and comments arrive live.
 - **Comments sit at a moment in the track** and pop up as it plays. They are pokes, so ames vouches for who wrote them. You can delete any comment on your tracks, and block ships.
+- **Public links, if you want them.** Make one track or your whole page public and anyone can open it in a browser, no Urbit needed: `/shortwave/<id>` and `/shortwave` on your ship. Visitors log in with their ship only to like or comment. Both are off until you turn them on.
 - Titles, artists and cover art are read from the file's ID3 tags.
 - Space plays and pauses; the arrow keys skip 5 seconds.
 

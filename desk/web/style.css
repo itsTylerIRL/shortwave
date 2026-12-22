@@ -81,6 +81,13 @@ main { max-width: 1112px; margin: 0 auto; padding: 0 16px 24px; }
 .foot .liked { color: var(--red); }
 .foot form { flex: 1; display: flex; min-width: 0; }
 
+.foot .ask { flex: 1; text-align: left; color: var(--dim); min-height: 34px; }
+.links { border: 0; padding: 16px 0 0; gap: 8px; }
+.login { border: 1px solid var(--line); border-radius: 4px; background: var(--body); color: var(--ink); width: min(360px, 92vw); padding: 18px; }
+.login::backdrop { background: #0008; }
+.login p { margin: 0 0 12px; }
+.login .acts { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+
 /* one track, full page */
 .big { display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: 24px; padding: 20px 0 0; }
 .big .head h2 { font-size: 24px; letter-spacing: -.02em; overflow-wrap: anywhere; }

@@ -13,6 +13,13 @@
 ::      POST  /api/delete    {url}: a presigned DELETE, sent from the ship
 ::                           because buckets seldom let web pages do it
 ::
+::    public pages at /shortwave, for what the owner has made public:
+::
+::      GET   /shortwave             every track, if the whole page is public
+::      GET   /shortwave/<id>        one track
+::      GET   /shortwave/api/state   /shortwave/api/state/<id>
+::      POST  /shortwave/api/act     like, comment; needs an urbit login
+::
 /-  *shortwave
 /+  default-agent, dbug, server
 |%
@@ -20,7 +27,7 @@
 ::  status: %wait no answer yet, %live, %nope they refused us
 +$  sub   [follow=? status=?(%wait %live %nope) =tracks]
 +$  file  [bucket=@t key=@t]
-+$  versioned-state  $%(state-0)
++$  versioned-state  $%(state-0 state-1)
 +$  state-0
   $:  %0
       next=@ud
@@ -29,6 +36,19 @@
       heard=(jug @ud ship)
       blocked=(set ship)
       subs=(map ship sub)
+  ==
+::  open: tracks anyone with the link can see
+::  front: everything is public, on one page
++$  state-1
+  $:  %1
+      next=@ud
+      mine=tracks
+      files=(map @ud (list file))
+      heard=(jug @ud ship)
+      blocked=(set ship)
+      subs=(map ship sub)
+      open=(set @ud)
+      front=?
   ==
 +$  card  card:agent:gall
 ::  mirrors of %hark's new-yarn action (sur/hark.hoon on %landscape)
@@ -48,7 +68,7 @@
 --
 ::
 %-  agent:dbug
-=|  state-0
+=|  state-1
 =*  state  -
 ^-  agent:gall
 =<
@@ -59,11 +79,22 @@
 ::
 ++  on-init
   ^-  (quip card _this)
-  :_  this(next 1)
-  [%pass /eyre/connect %arvo %e %connect [~ /apps/shortwave] dap.bowl]~
+  :_  this(next 1, front |)
+  :~  [%pass /eyre/connect %arvo %e %connect [~ /apps/shortwave] dap.bowl]
+      [%pass /eyre/connect %arvo %e %connect [~ /shortwave] dap.bowl]
+  ==
 ::
 ++  on-save  !>(state)
-++  on-load  |=(old=vase `this(state !<(versioned-state old)))
+++  on-load
+  |=  =vase
+  ^-  (quip card _this)
+  =/  old  !<(versioned-state vase)
+  ?-    -.old
+      %1  `this(state old)
+      %0
+    :_  this(state [%1 next.old mine.old files.old heard.old blocked.old subs.old ~ |])
+    [%pass /eyre/connect %arvo %e %connect [~ /shortwave] dap.bowl]~
+  ==
 ::
 ++  on-poke
   |=  [=mark =vase]
@@ -177,7 +208,7 @@
 ::
 ++  spread
   |=  u=update
-  ^-  (quip card state-0)
+  ^-  (quip card state-1)
   :_  state(mine (apply mine u))
   :~  [%give %fact ~[/v1/tracks] %shortwave-update !>(u)]
       (ui our.bowl u)
@@ -186,7 +217,7 @@
 ::
 ++  take
   |=  [who=ship act=action]
-  ^-  (quip card state-0)
+  ^-  (quip card state-1)
   ?<  (~(has in blocked) who)
   =/  t  (~(got by mine) id.act)
   =*  d  deed.act
@@ -243,7 +274,7 @@
 ::
 ++  tune
   |=  [who=ship follow=?]
-  ^-  (quip card state-0)
+  ^-  (quip card state-1)
   =/  drop=(list ship)
     %+  murn  ~(tap by subs)
     |=([s=ship =sub] ?:(|(follow.sub =(s who)) ~ `s))
@@ -266,12 +297,12 @@
 ::
 ++  handle
   |=  [eyre-id=@ta req=inbound-request:eyre]
-  ^-  (quip card state-0)
+  ^-  (quip card state-1)
   =/  give  (cury give-simple-payload:app:server eyre-id)
   =/  code  |=(n=@ud `(list card)`(give [[n ~] ~]))
-  =/  site=(list @t)
-    =/  s  site:(parse-request-line:server url.request.req)
-    ?.(?=([%apps %shortwave *] s) ~ t.t.s)
+  =/  full=(list @t)  site:(parse-request-line:server url.request.req)
+  ?:  ?=([%shortwave *] full)  (public eyre-id req t.full)
+  =/  site=(list @t)  ?.(?=([%apps %shortwave *] full) ~ t.t.full)
   ?.  authenticated.req
     ?:  ?=([%api *] site)  [(code 403) state]
     [(give (login-redirect:gen:server request.req)) state]
@@ -279,6 +310,7 @@
     ?~  body.request.req  ~
     (fall (de:json:html q.u.body.request.req) ~)
   =/  post=?  ?=(%'POST' method.request.req)
+  ?:  &(post (foreign header-list.request.req))  [(code 403) state]
   ?+    site  [(give not-found:gen:server) state]
       ~             [(give page) state]
       [%app ~]      [(give (ok 'text/javascript' /web/app/js)) state]
@@ -305,6 +337,165 @@
         %request  [%'DELETE' (keep-escapes url) ~ ~]  *outbound-config:iris
     ==
   ==
+::
+::  +foreign: did some other site's page send this?  hosted ships are often
+::  neighbours on one domain, so being on the same site isn't enough
+::
+++  foreign
+  |=  hed=header-list:http
+  ^-  ?
+  =/  sfs  (get-header:http 'sec-fetch-site' hed)
+  ?^  sfs  !=('same-origin' u.sfs)
+  =/  org  (get-header:http 'origin' hed)
+  ?~  org  |
+  =/  host  (get-header:http 'host' hed)
+  ?~  host  &
+  ?&  !=(u.org (cat 3 'http://' u.host))
+      !=(u.org (cat 3 'https://' u.host))
+  ==
+::
+::  the public pages
+::
+++  public
+  |=  [eyre-id=@ta req=inbound-request:eyre site=(list @t)]
+  ^-  (quip card state-1)
+  =/  give  (cury give-simple-payload:app:server eyre-id)
+  =/  code  |=(n=@ud `(list card)`(give [[n ~] ~]))
+  =/  gone=simple-payload:http
+    [[404 ['content-type' 'text/plain'] ~] `(as-octs:mimes:html 'Nothing on this frequency.')]
+  =?  site  ?=([%$ ~] site)  ~
+  ?:  ?=(%'POST' method.request.req)
+    ?.  ?=([%api %act ~] site)  [(code 404) state]
+    ?:  |((foreign header-list.request.req) (guest src.bowl))  [(code 403) state]
+    =/  j=json
+      ?~  body.request.req  ~
+      (fall (de:json:html q.u.body.request.req) ~)
+    =/  id  (num j 'id')
+    =/  d  (parse-deed j)
+    ?:  |(?=(~ id) ?=(~ d))  [(code 400) state]
+    ?.  (shown u.id)  [(code 404) state]
+    ::  +take crashes on what isn't allowed
+    ::
+    =/  r  (mule |.((take src.bowl u.id u.d)))
+    ?:  ?=(%| -.r)  [(code 403) state]
+    [(weld -.p.r (code 204)) +.p.r]
+  ?.  ?=(%'GET' method.request.req)  [(code 405) state]
+  :_  state
+  %-  give
+  ?+    site  gone
+      ~                ?.(front gone (public-page ~))
+      [%app ~]         (ok 'text/javascript' /web/app/js)
+      [%s3 ~]          (ok 'text/javascript' /web/s3/js)
+      [%audio ~]       (ok 'text/javascript' /web/audio/js)
+      [%sigil ~]       (ok 'text/javascript' /web/sigil/js)
+      [%style ~]       (ok 'text/css' /web/style/css)
+      [%icon ~]        (ok 'image/png' /web/icon/png)
+      [%signed-in ~]   (ok 'text/html' /web/signed-in/html)
+      [%signed ~]      (ok 'text/javascript' /web/signed/js)
+      [%api %state ~]  ?.(front gone (public-state ~))
+      [%api %state @ ~]
+    =/  id  (rush i.t.t.site dem)
+    ?.(&(?=(^ id) (shown u.id)) gone (public-state id))
+  ::
+      [@ ~]
+    =/  id  (rush i.site dem)
+    ?.(&(?=(^ id) (shown u.id)) gone (public-page id))
+  ==
+::  +shown: may anyone see this track?
+::
+++  shown
+  |=  id=@ud
+  ^-  ?
+  &((~(has by mine) id) |(front (~(has in open) id)))
+::  +guest: a made-up identity eyre gives visitors who aren't logged in: our
+::  scrambled name in the low bytes, random above (from %guestbook)
+::
+++  guest
+  |=  who=@p
+  ^-  ?
+  =/  tag  (end 3^8 (fein:ob our.bowl))
+  ?&  !=(who our.bowl)
+      (gth (met 4 who) 4)
+      =((end [3 (met 3 tag)] who) tag)
+  ==
+::  +public-state: what a visitor may know.  one track alone never hints at
+::  the others, and likes are a number, not a list of ships
+::
+++  public-state
+  |=  id=(unit @ud)
+  ^-  simple-payload:http
+  =/  ts=(list track)
+    ?:  |(front ?=(~ id))  ~(val by mine)
+    ~[(~(got by mine) u.id)]
+  =/  me=(unit @p)  ?:((guest src.bowl) ~ `src.bowl)
+  =,  enjs:format
+  =/  j=json
+    %-  pairs
+    :~  host+s+(scot %p our.bowl)
+        me+?~(me ~ s+(scot %p u.me))
+        station+b+front
+        :-  %tracks
+        :-  %a
+        %+  turn  ts
+        |=  t=track
+        =/  n  ~(wyt in likes.t)
+        =/  mine  ?~(me ~ (~(int in likes.t) (silt ~[u.me])))
+        =/  o  (track-json t(likes mine))
+        ?>  ?=(%o -.o)
+        o(p (~(put by p.o) 'nlikes' (numb n)))
+    ==
+  =/  p  (json-response:gen:server j)
+  p(headers.response-header [['cache-control' 'no-store'] headers.response-header.p])
+::  +public-page: the same app in its visitor's form.  the tags are for link
+::  previews
+::
+++  public-page
+  |=  id=(unit @ud)
+  ^-  simple-payload:http
+  =/  t=(unit track)  ?~(id ~ (~(get by mine) u.id))
+  =/  who=tape  (cite:title our.bowl)
+  =/  name=tape
+    ?~  t  "{who} on Shortwave"
+    ?:  =('' artist.u.t)  (trip title.u.t)
+    "{(trip title.u.t)} by {(trip artist.u.t)}"
+  =/  about=tape
+    ?~  t  "{(a-co:co ~(wyt by mine))} tracks"
+    ?:  =('' about.u.t)  "{who} on Shortwave"
+    (tufa (scag 200 (tuba (trip about.u.t))))
+  =/  art=tape  ?~(t "" (trip art.u.t))
+  =/  m=manx
+    ;html(lang "en")
+      ;head
+        ;meta(charset "utf-8");
+        ;meta(name "viewport", content "width=device-width, initial-scale=1, viewport-fit=cover");
+        ;title:"{name}"
+        ;meta(property "og:site_name", content "Shortwave");
+        ;meta(property "og:type", content "{?~(t "website" "music.song")}");
+        ;meta(property "og:title", content "{name}");
+        ;meta(property "og:description", content "{about}");
+        ;*  ?~  art  ~
+            ;=  ;meta(property "og:image", content "{art}");
+            ==
+        ;*  ?~  t  ~
+            ;=  ;meta(property "og:audio", content "{(trip audio.u.t)}");
+                ;meta(property "og:audio:type", content "{(trip type.u.t)}");
+            ==
+        ;link(rel "icon", type "image/png", href "/shortwave/icon.png");
+        ;link(rel "stylesheet", href "/shortwave/style.css");
+      ==
+      ;body(data-web "1")
+        ;header#set;
+        ;main#view;
+        ;footer#deck(hidden "");
+        ;div#toasts(role "status");
+        ;script(src "/shortwave/sigil.js");
+        ;script(src "/shortwave/s3.js");
+        ;script(src "/shortwave/audio.js");
+        ;script(src "/shortwave/app.js");
+      ==
+    ==
+  =/  p  page
+  p(data `(as-octs:mimes:html (crip (weld "<!doctype html>" (en-xml:html m)))))
 ::
 ++  ok
   |=  [type=@t =path]
@@ -336,7 +527,7 @@
 ::
 ++  act
   |=  j=json
-  ^-  (unit (quip card state-0))
+  ^-  (unit (quip card state-1))
   =/  do  (str j 'do')
   =/  who=(unit ship)  (slaw %p (str j 'ship'))
   =/  id  (num j 'id')
@@ -369,7 +560,20 @@
     ?.  (~(has by mine) u.id)  ~
     =.  files  (~(del by files) u.id)
     =.  heard  (~(del by heard) u.id)
+    =.  open  (~(del in open) u.id)
     `(spread %gone u.id)
+  ::
+  ::  who else may look: one track, or all of them
+  ::
+      %publish
+    ?~  id  ~
+    ?.  (~(has by mine) u.id)  ~
+    =.  open  ?:((yes j) (~(put in open) u.id) (~(del in open) u.id))
+    `[~[ui-web] state]
+  ::
+      %station
+    =.  front  (yes j)
+    `[~[ui-web] state]
   ::
       ?(%follow %peek)
     ?~  who  ~
@@ -395,16 +599,7 @@
   ::
       ?(%comment %uncomment %like %heard)
     ?:  |(?=(~ who) ?=(~ id))  ~
-    =/  d=(unit deed)
-      ?-    do
-          %heard      `[%heard ~]
-          %like       `[%like =([~ %b &] (get j 'on'))]
-          %uncomment  (bind (num j 'cid') |=(n=@ud [%uncomment n]))
-          %comment
-        =/  text  (str j 'text')
-        ?:  |(=('' text) (gth (met 3 text) 1.000))  ~
-        `[%comment (fall (num j 'pos') 0) text]
-      ==
+    =/  d  (parse-deed j)
     ?~  d  ~
     ?.  =(our.bowl u.who)
       =/  =cage  [%shortwave-action !>(`action`[u.id u.d])]
@@ -427,6 +622,20 @@
   ^-  (unit @ud)
   =/  v  (get j k)
   ?.(?=([~ %n *] v) ~ (rush p.u.v dem))
+++  yes  |=(j=json =([~ %b &] (get j 'on')))
+++  parse-deed
+  |=  j=json
+  ^-  (unit deed)
+  =/  do  (str j 'do')
+  ?+    do  ~
+      %heard      `[%heard ~]
+      %like       `[%like (yes j)]
+      %uncomment  (bind (num j 'cid') |=(n=@ud [%uncomment n]))
+      %comment
+    =/  text  (str j 'text')
+    ?:  |(=('' text) (gth (met 3 text) 1.000))  ~
+    `[%comment (fall (num j 'pos') 0) text]
+  ==
 ++  parse-files
   |=  j=json
   ^-  (list file)
@@ -510,6 +719,13 @@
   |=  who=ship
   ^-  card
   [%give %fact ~[/ui] %json !>((frond:enjs:format %off s+(scot %p who)))]
+++  web-json
+  ^-  json
+  =,  enjs:format
+  (pairs ~[front+b+front open+a+(turn ~(tap in open) numb)])
+++  ui-web
+  ^-  card
+  [%give %fact ~[/ui] %json !>((frond:enjs:format %web web-json))]
 ++  ui-blocked
   ^-  card
   [%give %fact ~[/ui] %json !>((frond:enjs:format %blocked (ships-json blocked)))]
@@ -587,6 +803,7 @@
   :~  ship+s+(scot %p our.bowl)
       mine+(tracks-json mine)
       blocked+(ships-json blocked)
+      web+web-json
       pals+(ships-json pals)
       :-  %subs
       (pairs (turn ~(tap by subs) |=([s=@p =sub] [(scot %p s) (sub-json sub)])))
