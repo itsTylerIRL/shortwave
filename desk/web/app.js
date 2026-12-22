@@ -1,0 +1,414 @@
+'use strict';
+const BASE = '/apps/shortwave';
+const $ = (s, e = document) => e.querySelector(s);
+function h(tag, a = {}, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(a || {})) {
+    if (v == null || v === false) continue;
+    if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+    else if (k in e && k !== 'list' && k !== 'form') e[k] = v; else if (k === 'class') e.className = v; else e.setAttribute(k, v === true ? '' : v);
+  }
+  e.append(...kids.flat(9).filter(x => x != null && x !== false)); return e;
+}
+const PATHS = {
+  play: 'M4 2l10 6-10 6z', pause: 'M3 2h4v12H3zM9 2h4v12H9z', next: 'M2 2l8 6-8 6zM11 2h3v12h-3z', prev: 'M14 2L6 8l8 6zM2 2h3v12H2z',
+  heart: 'M8 14.2L1.9 8.1a3.7 3.7 0 015.2-5.2l.9.9.9-.9a3.7 3.7 0 015.2 5.2z', talk: 'M1.5 2h13v9H8l-3.8 3v-3H1.5z', down: 'M7 1h2v7l2.8-2.8 1.4 1.4L8 11.8 2.8 6.6l1.4-1.4L7 8zM2 13h12v2H2z',
+  up: 'M7 11V4.6L4.2 7.4 2.8 6 8 .8 13.2 6l-1.4 1.4L9 4.6V11zM2 13h12v2H2z', x: 'M3.4 2L8 6.6 12.6 2 14 3.4 9.4 8l4.6 4.6-1.4 1.4L8 9.4 3.4 14 2 12.6 6.6 8 2 3.4z',
+  pen: 'M11.3 1.3l3.4 3.4-9 9L1.5 14.5l.8-4.2z', ear: 'M8 2a7 7 0 00-7 7v4h4V8H3a5 5 0 0110 0h-2v5h4V9a7 7 0 00-7-7z', image: 'M1 2h14v12H1zm2 2v6l3-3 3 3 2-2 2 2V4z',
+};
+function icon(n) { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.setAttribute('viewBox', '0 0 16 16'); s.setAttribute('class', 'i'); s.setAttribute('aria-hidden', 'true'); const p = document.createElementNS(s.namespaceURI, 'path'); p.setAttribute('d', PATHS[n]); s.append(p); return s; }
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const short = p => p.length > 28 ? p.slice(0, 7) + '_' + p.slice(-6) : p.length > 15 ? p.slice(0, 7) + '^' + p.slice(-6) : p;
+function sigil(p, size) {
+  const s = h('span', { class: 'sig', title: p });
+  if (size) s.style.width = s.style.height = size + 'px';
+  // comets and moons have no sigil of their own: draw the last planet-sized part
+  try { s.innerHTML = urbitSigil({ point: p.length > 14 ? '~' + p.replace(/--/g, '-').split('-').slice(-2).join('-') : p, size: 64, space: 'default', background: '#22231f', foreground: '#ece4c9', detail: 'default' }); } catch { s.style.background = '#22231f'; }
+  return s;
+}
+const mmss = ms => { const s = Math.max(0, Math.floor(ms / 1000)), m = Math.floor(s / 60), z = n => String(n).padStart(2, '0'); return m >= 60 ? `${Math.floor(m / 60)}:${z(m % 60)}:${z(s % 60)}` : `${m}:${z(s % 60)}`; };
+const ago = t => { const s = (Date.now() - t) / 1000; return s < 60 ? 'now' : s < 3600 ? Math.floor(s / 60) + 'm' : s < 86400 ? Math.floor(s / 3600) + 'h' : s < 2592000 ? Math.floor(s / 86400) + 'd' : new Date(t).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }); };
+const bytes = n => n > 1e6 ? (n / 1e6).toFixed(1) + ' MB' : Math.ceil(n / 1e3) + ' kB';
+const isShip = p => /^~[a-z]{3}([a-z]{3})?(--?[a-z]{6})*$/.test(p);
+const web = u => /^https?:\/\//i.test(u) ? u : ''; // addresses come from other ships
+function toast(t) { const e = h('div', { class: 'toast' }, t); $('#toasts').append(e); setTimeout(() => e.remove(), 4500); }
+
+/* ---- the ship ---- */
+const api = (p, body) => fetch(`${BASE}/api/${p}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+async function act(o) {
+  let r; try { r = await api('act', o); } catch { toast('Your ship isn’t answering'); return false; }
+  if (r.status === 403) location.reload();
+  if (!r.ok) toast(r.status === 400 ? 'Your ship wouldn’t take that' : 'http ' + r.status);
+  return r.ok;
+}
+async function scry(app, path) { const r = await fetch(`/~/scry/${app}${path}.json`); if (!r.ok) throw new Error('http ' + r.status); return r.json(); }
+let S3 = null;
+async function loadS3() {
+  const [c, k] = await Promise.all([scry('storage', '/configuration'), scry('storage', '/credentials')]);
+  return S3 = { ...c['storage-update'].configuration, ...k['storage-update'].credentials };
+}
+
+const S = { ship: '', mine: new Map(), subs: new Map(), blocked: [], pals: [], files: {} };
+const byId = ts => new Map(ts.map(t => [t.id, t]));
+const tracksOf = who => who === S.ship ? S.mine : (S.subs.get(who) || {}).tracks || new Map();
+const find = (who, id) => tracksOf(who).get(id);
+const newest = l => l.sort((a, b) => b.t.at - a.t.at);
+const list = who => newest([...tracksOf(who).values()].map(t => ({ who, t })));
+const feed = () => newest([S.ship, ...[...S.subs].filter(([, s]) => s.follow).map(([p]) => p)].flatMap(list));
+async function loadState() {
+  const r = await fetch(BASE + '/api/state'); if (r.status === 403) return location.reload();
+  const j = await r.json();
+  Object.assign(S, { ship: j.ship, mine: byId(j.mine), blocked: j.blocked, pals: j.pals, files: j.files });
+  S.subs = new Map(Object.entries(j.subs).map(([p, s]) => [p, { ...s, tracks: byId(s.tracks) }]));
+}
+/* the same changes +apply makes on the ship */
+function take(f) {
+  if (f.refused) return toast(`${f.refused} turned that down`);
+  if (f.blocked) { S.blocked = f.blocked; return render(); }
+  if (f.off) { S.subs.delete(f.off); return render(); }
+  if (f.sub) { S.subs.set(f.ship, { ...f.sub, tracks: byId(f.sub.tracks) }); return render(); }
+  const u = f.up, ts = tracksOf(f.ship), t = ts.get(u.id);
+  if (u.kind === 'init') { if (f.ship !== S.ship) S.subs.get(f.ship).tracks = byId(u.tracks); return render(); }
+  if (u.kind === 'track') { ts.set(u.track.id, u.track); return render(); }
+  if (u.kind === 'gone') { ts.delete(u.id); if (P.who === f.ship && P.id === u.id) stop(); return render(); }
+  if (!t) return;
+  if (u.kind === 'comment') t.comments.unshift(u.comment);
+  if (u.kind === 'uncomment') t.comments = t.comments.filter(c => c.id !== u.cid);
+  if (u.kind === 'like') t.likes = [...t.likes.filter(p => p !== u.who), ...(u.on ? [u.who] : [])];
+  if (u.kind === 'plays') t.plays = u.n;
+  for (const c of CARDS) if (c.who === f.ship && c.id === u.id) c.fill();
+}
+/* live updates, over an eyre channel */
+function listen() {
+  const url = `/~/channel/shortwave-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  let n = 0, es, shut = false;
+  const put = a => fetch(url, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(a) });
+  const again = () => { if (shut) return; shut = true; if (es) es.close(); setTimeout(async () => { try { listen(); await loadState(); render(); } catch { } }, 3000); };
+  put([{ id: ++n, action: 'subscribe', ship: S.ship.slice(1), app: 'shortwave', path: '/ui' }]).then(r => {
+    if (!r.ok) return again();
+    es = new EventSource(url);
+    es.onmessage = e => { put([{ id: ++n, action: 'ack', 'event-id': +e.lastEventId }]).catch(() => { }); const m = JSON.parse(e.data); if (m.response === 'diff') take(m.json); if (m.response === 'quit') again(); };
+    es.onerror = () => { if (es.readyState === EventSource.CLOSED) again(); };
+  }).catch(again);
+  addEventListener('pagehide', () => { if (!shut) navigator.sendBeacon && fetch(url, { method: 'PUT', keepalive: true, headers: { 'content-type': 'application/json' }, body: JSON.stringify([{ id: ++n, action: 'delete' }]) }); });
+}
+
+/* ---- playing ---- */
+const A = new Audio(); A.preload = 'metadata';
+const P = { who: '', id: 0, queue: [], heard: false };
+/* the track is kept here too: its ship may be dropped while it plays */
+const now = () => P.id ? find(P.who, P.id) || P.t : null;
+const isOn = (who, id) => P.who === who && P.id === id;
+const len = t => t.ms || (A.duration || 0) * 1000;
+function play(who, id, at, queue) {
+  const t = find(who, id) || (isOn(who, id) ? P.t : (P.queue.find(q => q.who === who && q.id === id) || {}).t); if (!t) return;
+  if (!isOn(who, id)) {
+    if (!web(t.audio)) return toast('That track has no address');
+    Object.assign(P, { who, id, t, heard: false });
+    A.src = t.audio; drawDeck();
+  }
+  if (queue) P.queue = queue;
+  if (at != null) A.currentTime = at / 1000;
+  A.play().catch(e => { if (e.name === 'NotAllowedError') tick(); });
+  if (navigator.mediaSession) navigator.mediaSession.metadata = new MediaMetadata({ title: t.title, artist: t.artist || who, artwork: web(t.art) ? [{ src: t.art }] : [] });
+}
+const toggle = (who, id, queue) => isOn(who, id) && !A.paused ? A.pause() : play(who, id, null, queue);
+function stop() { A.pause(); A.removeAttribute('src'); P.id = 0; drawDeck(); }
+function step(d) { const i = P.queue.findIndex(q => isOn(q.who, q.id)), q = P.queue[i + d]; if (q) play(q.who, q.id, 0); return !!q; }
+const canStep = d => !!P.queue[P.queue.findIndex(q => isOn(q.who, q.id)) + d];
+for (const e of ['play', 'pause', 'seeked', 'loadedmetadata', 'emptied']) A.addEventListener(e, () => tick());
+A.addEventListener('ended', () => step(1) || tick());
+A.addEventListener('error', () => { if (A.getAttribute('src')) toast('That file won’t play. It may be gone from its bucket.'); tick(); });
+A.addEventListener('timeupdate', () => { // counts once someone has given it ten seconds
+  const t = now(); if (!t || P.heard || P.who === S.ship) return;
+  if (A.currentTime * 1000 > Math.min(10000, len(t) / 2)) { P.heard = true; act({ do: 'heard', ship: P.who, id: P.id }); }
+});
+if (navigator.mediaSession) for (const [k, f] of Object.entries({ play: () => A.play(), pause: () => A.pause(), nexttrack: () => step(1), previoustrack: () => step(-1), seekto: d => { A.currentTime = d.seekTime; } })) try { navigator.mediaSession.setActionHandler(k, f); } catch { }
+A.volume = Math.min(1, Math.max(0, +(localStorage.getItem('sw-vol') ?? 1)));
+let raf = 0;
+function tick() {
+  cancelAnimationFrame(raf);
+  for (const w of WAVES) w.tick();
+  for (const b of document.querySelectorAll('[data-play]')) { const [who, id] = b.dataset.play.split(' '), on = isOn(who, +id) && !A.paused; if (b._on !== on) { b._on = on; b.replaceChildren(icon(on ? 'pause' : 'play')); b.setAttribute('aria-label', on ? 'Pause' : 'Play'); } }
+  if (!A.paused && !document.hidden) raf = requestAnimationFrame(tick);
+}
+document.addEventListener('visibilitychange', () => tick());
+const playBtn = (who, id, queue) => h('button', { class: 'play', 'data-play': `${who} ${id}`, onclick: () => toggle(who, id, queue && queue()) });
+
+/* ---- waveform ---- */
+const WAVES = new Set();
+const sizes = new ResizeObserver(es => es.forEach(e => e.target._wave && e.target._wave.draw(true)));
+/* get: () => track; opts: {who, id, pins, queue, flat} */
+function wave(get, o = {}) {
+  const cv = h('canvas'), l = h('span', { class: 't l' }), r = h('span', { class: 't r' }), el = h('div', { class: 'wave' }, cv, l, r), say = h('div', { class: 'say', hidden: true });
+  const live = !!o.id; let hover = null, last = '', shown = null, pinned = null;
+  if (o.pins) el.append(say);
+  const w = {
+    el,
+    draw(force) {
+      const t = get(); if (!t || !el.isConnected) return;
+      const on = live && isOn(o.who, o.id), at = on ? A.currentTime * 1000 / (len(t) || 1) : 0;
+      const W = cv.clientWidth, H = cv.clientHeight; if (!W) return;
+      const dpr = devicePixelRatio || 1, gap = 1, bw = W > 500 ? 2 : 1.5, n = Math.max(1, Math.floor(W / (bw + gap)));
+      const key = [W, H, Math.round(at * W * dpr), hover, t.peaks.length].join(); if (!force && key === last) return; last = key;
+      if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
+      const x = cv.getContext('2d'), p = unpeak(t.peaks), st = getComputedStyle(el), red = st.getPropertyValue('--red'), bar = st.getPropertyValue('--bar');
+      x.setTransform(dpr, 0, 0, dpr, 0, 0); x.clearRect(0, 0, W, H);
+      const base = o.flat ? H : Math.round(H * .7);
+      for (let i = 0; i < n; i++) {
+        const a = Math.floor(i / n * p.length), z = Math.max(a + 1, Math.floor((i + 1) / n * p.length));
+        let v = 0; for (let j = a; j < z; j++) v = Math.max(v, p[j] || 0);
+        const f = (i + .5) / n, hh = Math.max(1, v * (base - 2)), X = i * (bw + gap);
+        const lit = f <= at, tip = hover != null && (f <= hover) !== lit && f <= Math.max(hover, at);
+        x.fillStyle = lit || tip ? red : bar; x.globalAlpha = tip ? .5 : 1; x.fillRect(X, base - hh, bw, hh);
+        if (!o.flat) { x.globalAlpha *= .35; x.fillRect(X, base + 1, bw, hh * .38); }
+      }
+      l.textContent = on ? mmss(at * len(t)) : ''; r.textContent = mmss(t.ms); el.style.setProperty('--at', at);
+    },
+    tick() {
+      w.draw(); if (!o.pins) return;
+      const t = get(), ms = A.currentTime * 1000; let c = pinned;
+      if (!c && t && isOn(o.who, o.id) && !A.paused) c = t.comments.filter(c => c.pos <= ms && ms - c.pos < 3500).sort((a, b) => b.pos - a.pos)[0];
+      if (c === shown) return; shown = c || null;
+      say.hidden = !c; for (const e of el.querySelectorAll('.pin')) e.classList.toggle('on', !!c && e._c === c);
+      if (c) { say.replaceChildren(h('b', {}, short(c.who)), c.text); const f = c.pos / (len(t) || 1); Object.assign(say.style, f < .5 ? { left: f * 100 + '%', right: '' } : { right: (1 - f) * 100 + '%', left: '' }); }
+    },
+    pins() {
+      for (const e of el.querySelectorAll('.pin')) e.remove();
+      const t = get(); if (!t) return; pinned = null;
+      for (const c of [...t.comments].slice(0, 150)) {
+        const e = h('span', { class: 'pin', onpointerenter: () => { pinned = c; w.tick(); }, onpointerleave: () => { pinned = null; w.tick(); } }, sigil(c.who));
+        e._c = c; $('.sig', e).removeAttribute('title'); e.style.left = `clamp(8px, ${c.pos / (t.ms || 1) * 100}%, 100% - 8px)`; el.append(e);
+      }
+    },
+  };
+  if (live) {
+    const f = e => { const b = el.getBoundingClientRect(); return Math.min(1, Math.max(0, (e.clientX - b.left) / b.width)); };
+    el.addEventListener('pointermove', e => { if (e.pointerType === 'mouse') { hover = f(e); w.draw(); } });
+    el.addEventListener('pointerleave', () => { hover = null; w.draw(); });
+    el.addEventListener('click', e => play(o.who, o.id, f(e) * len(get()), o.queue && o.queue()));
+  }
+  el._wave = w; sizes.observe(el); WAVES.add(w); return w;
+}
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => WAVES.forEach(w => w.draw(true)));
+
+/* ---- pieces ---- */
+const CARDS = new Set();
+const href = (who, id) => `#/${who}${id ? '/' + id : ''}`;
+const cover = (who, t) => { const box = h('span', { class: 'art' }), src = web(t.art); if (src) box.append(h('img', { alt: '', loading: 'lazy', referrerPolicy: 'no-referrer', src, onerror: () => box.replaceChildren(sigil(who)) })); else box.append(sigil(who)); return box; };
+/* where a new comment goes: where you're listening, or the start */
+const spot = (who, id) => isOn(who, id) ? Math.floor(A.currentTime * 1000) : 0;
+function sayBox(who, id) {
+  let pos = null; // held from the first keystroke, so typing doesn't drift
+  const i = h('input', { class: 'inp', placeholder: 'Comment', maxLength: 500, autocomplete: 'off', 'aria-label': 'Comment', oninput: () => { if (!i.value) pos = null; else pos ??= spot(who, id); } });
+  return h('form', { onsubmit: async e => {
+    e.preventDefault(); const text = i.value.trim(); if (!text) return;
+    if (new TextEncoder().encode(text).length > 1000) return toast('Too long');
+    i.disabled = true; const ok = await act({ do: 'comment', ship: who, id, pos: pos ?? spot(who, id), text }); i.disabled = false;
+    if (ok) { i.value = ''; pos = null; }
+  } }, i);
+}
+function likeBtn(who, id) {
+  const b = h('button', { onclick: () => { const t = find(who, id); if (t) act({ do: 'like', ship: who, id, on: !t.likes.includes(S.ship) }); } });
+  b._fill = t => { const on = t.likes.includes(S.ship); b.className = on ? 'liked' : ''; b.setAttribute('aria-pressed', on); b.setAttribute('aria-label', 'Like'); b.title = t.likes.slice(0, 20).join(' '); b.replaceChildren(icon('heart'), String(t.likes.length || '')); };
+  return b;
+}
+function byline(who, t) { return h('div', { class: 'by ell' }, t.artist ? t.artist + ' · ' : '', h('a', { class: 'mono', href: href(who) }, short(who)), ' · ' + ago(t.at)); }
+function card(who, id, queue) {
+  const get = () => find(who, id), t = get(), w = wave(get, { who, id, pins: true, queue }), like = likeBtn(who, id), n = h('a', { href: href(who, id), 'aria-label': 'Comments' }), ears = h('span', { class: 'ears' });
+  const el = h('article', { class: 'trk' }, h('a', { href: href(who, id), tabIndex: -1 }, cover(who, t)),
+    h('div', { class: 'body' }, h('div', { class: 'head' }, playBtn(who, id, queue), h('div', { class: 'grow' }, h('h2', { class: 'ell' }, h('a', { href: href(who, id) }, t.title)), byline(who, t))),
+      w.el, h('div', { class: 'foot' }, like, n, ears, sayBox(who, id))));
+  const c = { who, id, el, fill() { const t = get(); if (!t) return; like._fill(t); n.replaceChildren(icon('talk'), String(t.comments.length || '')); ears.replaceChildren(...(t.plays ? [icon('ear'), String(t.plays)] : [])); ears.title = `${t.plays} ships listened`; w.pins(); w.draw(); w.tick(); } };
+  CARDS.add(c); return c;
+}
+
+/* ---- pages ---- */
+const none = (...k) => h('div', { class: 'none' }, ...k);
+const tune = p => h('button', { class: 'btn', onclick: () => { location.hash = href(p); } }, sigil(p, 18), h('span', { class: 'mono' }, short(p)));
+const inQueue = x => ({ who: x.who, id: x.t.id, t: x.t }), feedQueue = () => feed().map(inQueue);
+function pageFeed(v) {
+  const l = feed(), q = feedQueue;
+  if (!l.length) {
+    const pals = S.pals.filter(p => p !== S.ship && !S.subs.has(p)).slice(0, 24);
+    v.append(none(h('p', {}, 'Dead air.'), pals.length ? h('div', { class: 'pals' }, pals.map(tune)) : null, h('div', {}, h('a', { class: 'btn', href: '#/share' }, icon('up'), 'Share a track'))));
+  }
+  for (const x of l.slice(0, 200)) v.append(card(x.who, x.t.id, q).el);
+}
+function pageShip(v, who) {
+  const s = S.subs.get(who), mine = who === S.ship, l = list(who), q = () => list(who).map(inQueue), blocked = S.blocked.includes(who);
+  v.append(h('div', { class: 'who' }, sigil(who, 44), h('div', { class: 'grow' }, h('h1', { class: 'ell', title: who }, short(who)), h('div', { class: 'dim' }, `${freq(who)} MHz · ${l.length} track${l.length === 1 ? '' : 's'}`)),
+    mine ? h('a', { class: 'btn', href: '#/share' }, icon('up'), 'Share') : [h('button', { class: 'btn' + (s && s.follow ? '' : ' red'), onclick: () => s && s.follow ? (location.hash = '#/', act({ do: 'unfollow', ship: who })) : act({ do: 'follow', ship: who }) }, s && s.follow ? 'Unfollow' : 'Follow'),
+      h('button', { class: 'btn', onclick: () => act({ do: blocked ? 'unblock' : 'block', ship: who }) }, blocked ? 'Unblock' : 'Block')]));
+  if (!mine && !s && !tries) v.append(none(h('button', { class: 'btn', onclick: () => act({ do: 'peek', ship: who }) }, 'Tune in')));
+  else if (!mine && (!s || s.status === 'wait')) v.append(none(`Waiting for ${short(who)}. They may be offline, or not have %shortwave.`));
+  else if (!mine && s.status === 'nope') v.append(none(`${short(who)} isn’t letting us in.`, h('div', {}, h('button', { class: 'btn', onclick: () => act({ do: 'peek', ship: who }) }, 'Try again'))));
+  else if (!l.length) v.append(none('Nothing on air yet.'));
+  for (const x of l) v.append(card(who, x.t.id, q).el);
+}
+function pageTrack(v, who, id) {
+  const get = () => find(who, id), t = get();
+  if (!t) { const s = S.subs.get(who); return v.append(none(who !== S.ship && (!s || s.status === 'wait') ? `Waiting for ${short(who)}.` : 'That track is gone.')); }
+  const q = () => list(who).map(inQueue), w = wave(get, { who, id, pins: true, queue: q }), like = likeBtn(who, id), ears = h('span', { class: 'mono' }), cm = h('div', { class: 'cmts' }), mine = who === S.ship;
+  v.append(h('article', { class: 'big' }, cover(who, t), h('div', {},
+    h('div', { class: 'head' }, playBtn(who, id, q), h('div', { class: 'grow' }, h('h2', {}, t.title), byline(who, t))), w.el,
+    h('div', { class: 'foot' }, like, ears, h('span', { class: 'grow' }), h('span', { class: 'mono' }, bytes(t.size)), h('a', { href: web(t.audio) || null, download: '', target: '_blank', rel: 'noopener noreferrer', 'aria-label': 'Download', title: 'Download' }, icon('down')),
+      mine ? [h('a', { href: `#/edit/${id}`, 'aria-label': 'Edit', title: 'Edit' }, icon('pen')), h('button', { 'aria-label': 'Delete', title: 'Delete', onclick: () => remove(id) }, icon('x'))] : null))),
+    t.about ? h('p', { class: 'about' }, t.about) : null, h('div', { class: 'foot' }, sayBox(who, id)), cm);
+  const c = { who, id, fill() {
+    const t = get(); if (!t) return; like._fill(t); ears.textContent = t.plays ? `${t.plays} ship${t.plays === 1 ? '' : 's'} listened` : '';
+    cm.replaceChildren(...t.comments.map(c => h('div', { class: 'cmt' }, sigil(c.who), h('div', { class: 'grow' }, h('a', { class: 'mono', href: href(c.who), title: c.who }, short(c.who)), ' ', h('button', { class: 'at', onclick: () => play(who, id, c.pos, q()) }, mmss(c.pos)), h('span', { class: 'dim' }, ' · ' + ago(c.at)), h('p', {}, c.text)),
+      mine || c.who === S.ship ? h('button', { class: 'x', 'aria-label': 'Delete comment', onclick: () => act({ do: 'uncomment', ship: who, id, cid: c.id }) }, icon('x')) : null)));
+    w.pins(); w.draw(); w.tick();
+  } };
+  CARDS.add(c);
+}
+async function remove(id) {
+  const t = S.mine.get(id); if (!t || !confirm(`Delete “${t.title}”, its comments, and its files in your bucket?`)) return;
+  try { await s3Delete(await loadS3(), S.files[id] || []); } catch (e) { if (!confirm(`The bucket kept the files (${e.message}). Take the track down anyway?`)) return; }
+  if (await act({ do: 'delete', id })) { delete S.files[id]; location.hash = href(S.ship); }
+}
+
+/* ---- sharing ---- */
+const DRAFTS = [];
+const field = (d, k, ph, big) => h(big ? 'textarea' : 'input', { class: 'inp', placeholder: ph, 'aria-label': ph, value: d[k] || '', maxLength: big ? 1600 : 100, oninput: e => { d[k] = e.target.value; } });
+function artPick(d) {
+  const pick = h('input', { type: 'file', accept: 'image/*', hidden: true, onchange: async () => { const f = pick.files[0]; if (f) try { d.artBlob = await squareArt(f); show(); } catch (e) { toast(e.message); } } });
+  const img = h('img', { alt: '', referrerPolicy: 'no-referrer' }), b = h('button', { class: 'art', type: 'button', 'aria-label': 'Album art', onclick: () => pick.click() }, h('span', { class: 'add' }, icon('image')));
+  const show = () => { if (d.artBlob && d.urlOf !== d.artBlob) { if (d.url) URL.revokeObjectURL(d.url); d.url = URL.createObjectURL(d.urlOf = d.artBlob); } const s = d.url || web(d.art || ''); b.classList.toggle('has', !!s); if (s) { img.src = s; b.prepend(img); } };
+  show(); return h('div', {}, b, pick);
+}
+async function addFiles(files) {
+  for (const file of files) {
+    const ext = (file.name.match(/\.(\w+)$/) || [])[1]?.toLowerCase();
+    if (!['mp3', 'wav', 'm4a', 'ogg', 'flac'].includes(ext)) { toast(`${file.name} isn’t audio`); continue; }
+    const d = { file, ext, title: file.name.replace(/\.\w+$/, '').replace(/_/g, ' '), artist: localStorage.getItem('sw-artist') || '', about: '', peaks: '', ms: 0, state: 'read', p: 0 };
+    DRAFTS.push(d); render();
+    const tags = await readTags(file);
+    if (tags.title) d.title = tags.title; if (tags.artist) d.artist = tags.artist; if (tags.album) d.about = tags.album;
+    if (tags.art) d.artBlob = await squareArt(tags.art).catch(() => null);
+    try { Object.assign(d, await analyse(file), { state: 'ready' }); } catch (e) { Object.assign(d, { state: 'bad', err: e.message }); }
+    if (route()[0] === 'share') render();
+  }
+}
+/* can anyone fetch it? other ships will play straight from this address */
+const canPlay = url => new Promise(ok => { const a = new Audio(); a.preload = 'metadata'; const end = v => { clearTimeout(z); a.removeAttribute('src'); ok(v); }, z = setTimeout(() => end(false), 15000); a.onloadedmetadata = () => end(true); a.onerror = () => end(false); a.src = url; });
+const slug = s => s.normalize('NFKD').replace(/\p{M}/gu, '').replace(/[^\w]+/g, '-').replace(/^-+|-+$/g, '').toLowerCase().slice(0, 60) || 'track';
+const newKey = (title, ext) => `shortwave/${Date.now().toString(36)}-${slug(title)}.${ext}`;
+async function share(d) {
+  if (!d.title.trim()) return toast('It needs a title');
+  Object.assign(d, { state: 'up', p: 0, err: '', cors: false }); render();
+  const put = [];
+  try {
+    const c = await loadS3(), at = newKey(d.title, d.ext), type = S3_TYPES[d.ext];
+    const bar = p => { d.p = p; if (d.bar) d.bar.style.width = p * 100 + '%'; };
+    put.push({ bucket: c.currentBucket, key: at }); await s3Put(c, at, d.file, type, bar);
+    let art = '';
+    if (d.artBlob) { const k = newKey(d.title, 'jpg'); put.push({ bucket: c.currentBucket, key: k }); await s3Put(c, k, d.artBlob, S3_TYPES.jpg); art = s3Public(c, k); }
+    if (!await canPlay(s3Public(c, at))) throw new Error('The bucket took the file but won’t serve it publicly');
+    if (!await act({ do: 'share', title: d.title.trim(), artist: d.artist.trim(), about: d.about.trim(), audio: s3Public(c, at), art, type, size: d.file.size, ms: d.ms, peaks: d.peaks, files: put })) throw new Error('Your ship didn’t take it');
+    localStorage.setItem('sw-artist', d.artist.trim());
+    DRAFTS.splice(DRAFTS.indexOf(d), 1); if (DRAFTS.length) render();
+    loadState().then(() => { if (route()[0] === 'share' && !DRAFTS.length) location.hash = href(S.ship); else render(); });
+  } catch (e) {
+    if (put.length && !e.cors) s3Delete(S3, put).catch(() => { }); // leave nothing behind
+    Object.assign(d, { state: 'ready', err: e.message, cors: e.cors }); render();
+  }
+}
+function pageShare(v) {
+  if (!S3) { loadS3().then(render, () => v.replaceChildren(none('This ship has no %storage agent. It comes with Landscape.'))); return; }
+  if (!s3Ready(S3)) return v.append(none(S3.service === 'presigned-url' ? 'Shortwave needs your own S3 bucket. Tlon-hosted storage isn’t supported.' : 'No S3 bucket on this ship. Add one in Landscape’s storage settings.', h('div', {}, h('button', { class: 'btn', onclick: () => { S3 = null; render(); } }, 'Check again'))));
+  const pick = h('input', { type: 'file', multiple: true, hidden: true, accept: '.mp3,.wav,.m4a,.ogg,.flac', onchange: () => addFiles([...pick.files]) });
+  v.append(h('button', { class: 'drop', onclick: () => pick.click() }, 'Drop mp3 or wav files, or choose them', h('div', { class: 'mono dim' }, S3.currentBucket)), pick);
+  for (const d of DRAFTS) {
+    const w = wave(() => d, { flat: true }), busy = d.state === 'up'; d.bar = h('i', { style: `width:${d.p * 100}%` });
+    v.append(h('div', { class: 'draft' }, artPick(d), h('fieldset', { class: 'f', style: 'border:0;padding:0;margin:0;min-width:0', disabled: busy },
+      h('div', { class: 'two' }, field(d, 'title', 'Title'), field(d, 'artist', 'Artist')), field(d, 'about', 'About', true), w.el,
+      h('div', { class: 'acts' }, h('span', { class: 'mono dim' }, bytes(d.file.size)), busy ? h('span', { class: 'meter' }, d.bar) : h('span', { class: 'grow bad' }, d.state === 'read' ? h('span', { class: 'dim' }, 'Reading…') : d.err || ''),
+        d.cors ? h('button', { class: 'btn', onclick: () => navigator.clipboard.writeText(corsRule()).then(() => toast('Copied. Paste it into the bucket’s CORS settings.'), () => prompt('CORS rule', corsRule())) }, 'Copy CORS rule') : null,
+        busy ? null : h('button', { class: 'btn', onclick: () => { DRAFTS.splice(DRAFTS.indexOf(d), 1); render(); } }, 'Discard'), h('button', { class: 'btn red', disabled: d.state !== 'ready', onclick: () => share(d) }, busy ? 'Sharing…' : 'Share')))));
+  }
+}
+let EDIT = null;
+function pageEdit(v, id) {
+  const t = S.mine.get(id); if (!t) return v.append(none('That track is gone.'));
+  if (!EDIT || EDIT.id !== id) EDIT = { id, title: t.title, artist: t.artist, about: t.about, art: t.art };
+  const d = EDIT, save = h('button', { class: 'btn red', onclick: async () => {
+    if (!d.title.trim()) return toast('It needs a title');
+    save.disabled = true;
+    try {
+      let art = d.art, files = S.files[id] || [], old = [];
+      if (d.artBlob) { const c = await loadS3(), k = newKey(d.title, 'jpg'); await s3Put(c, k, d.artBlob, S3_TYPES.jpg); art = s3Public(c, k); old = files.slice(1); files = [...files.slice(0, 1), { bucket: c.currentBucket, key: k }]; }
+      if (await act({ do: 'edit', id, title: d.title.trim(), artist: d.artist.trim(), about: d.about.trim(), art, files })) { S.files[id] = files; EDIT = null; if (old.length) s3Delete(S3, old).catch(() => { }); location.hash = href(S.ship, id); }
+    } catch (e) { toast(e.message); }
+    save.disabled = false;
+  } }, 'Save');
+  v.append(h('div', { class: 'draft' }, artPick(d), h('div', { class: 'f' }, h('div', { class: 'two' }, field(d, 'title', 'Title'), field(d, 'artist', 'Artist')), field(d, 'about', 'About', true), h('div', { class: 'acts' }, h('span', { class: 'grow' }), h('a', { class: 'btn', href: href(S.ship, id), onclick: () => { EDIT = null; } }, 'Cancel'), save))));
+}
+for (const e of ['dragover', 'dragleave', 'drop']) addEventListener(e, x => {
+  if (![...x.dataTransfer?.types || []].includes('Files')) return;
+  x.preventDefault(); document.body.classList.toggle('over', e === 'dragover');
+  if (e === 'drop') { const f = [...x.dataTransfer.files]; if (route()[0] !== 'share') location.hash = '#/share'; addFiles(f); }
+});
+
+/* ---- the set ---- */
+/* every ship has its own place on the band, 2.3 to 26.1 MHz */
+const freq = p => { let n = 2166136261; for (const c of p) n = Math.imul(n ^ c.charCodeAt(0), 16777619) >>> 0; return (2.3 + n % 4760 * .005).toFixed(3); };
+let lastSet = '';
+function drawSet() {
+  const [a] = route(), at = a.startsWith('~') ? a : a === '' ? '' : null;
+  const stns = [S.ship, ...S.subs.keys()].sort((x, y) => freq(x) - freq(y)), key = JSON.stringify([at, stns.map(p => [p, S.subs.get(p)?.status])]);
+  if (key !== lastSet) {
+    lastSet = key; let set = $('.scale');
+    if (!set) {
+      const i = h('input', { class: 'inp mono tuner', placeholder: '~ship', autocomplete: 'off', autocapitalize: 'off', 'aria-label': 'Tune to a ship' });
+      $('#set').append(h('div', { class: 'face' }, h('a', { class: 'brand', href: '#/' }, 'Shortwave'), h('nav', { class: 'dial', 'aria-label': 'Stations' }, set = h('div', { class: 'scale' })),
+        h('div', { class: 'knobs' }, h('form', { onsubmit: e => { e.preventDefault(); const p = '~' + i.value.trim().toLowerCase().replace(/^~/, ''); if (!isShip(p)) return toast('That isn’t a ship'); i.value = ''; i.blur(); location.hash = href(p); } }, i), h('a', { class: 'btn sq red', href: '#/share', 'aria-label': 'Share a track', title: 'Share a track' }, icon('up')))));
+    }
+    const nd = $('.needle') || h('i', { class: 'needle' });
+    const stn = (p, top, sub) => h('a', { class: `stn ${S.subs.get(p)?.status || ''}${at === p ? ' on' : ''}`, href: p ? href(p) : '#/', title: p || 'Everyone', 'aria-current': at === p ? 'page' : null }, h('b', {}, top), h('span', { class: 'ell' }, sub));
+    set.replaceChildren(stn('', 'ALL', 'everyone'), ...stns.map(p => stn(p, freq(p), short(p))), nd);
+  }
+  placeNeedle();
+}
+function placeNeedle() { const on = $('.stn.on'), nd = $('.needle'); if (!nd) return; nd.hidden = !on; if (on) { nd.style.transform = `translateX(${on.offsetLeft + 3}px)`; const d = $('.dial'); if (on.offsetLeft < d.scrollLeft || on.offsetLeft + on.offsetWidth > d.scrollLeft + d.clientWidth) d.scrollLeft = on.offsetLeft - 20; } }
+addEventListener('resize', placeNeedle);
+let deckWave = null;
+function drawDeck() {
+  const d = $('#deck'), t = now(); d.hidden = !t; if (deckWave) { WAVES.delete(deckWave); sizes.unobserve(deckWave.el); deckWave = null; }
+  if (!t) return d.replaceChildren();
+  const { who, id } = P; deckWave = wave(now, { who, id, flat: true });
+  d.replaceChildren(h('div', { class: 'deck' }, h('button', { class: 'k', 'aria-label': 'Previous', disabled: !canStep(-1), onclick: () => step(-1) }, icon('prev')), playBtn(who, id), h('button', { class: 'k', 'aria-label': 'Next', onclick: () => step(1) }, icon('next')),
+    h('a', { href: href(who, id), tabIndex: -1 }, cover(who, t)), h('div', { class: 'meta' }, h('a', { class: 'ell', href: href(who, id) }, t.title), h('span', { class: 'ell dim' }, t.artist || short(who))), deckWave.el,
+    h('input', { type: 'range', min: 0, max: 1, step: .02, value: A.volume, 'aria-label': 'Volume', oninput: e => { A.volume = +e.target.value; localStorage.setItem('sw-vol', A.volume); } })));
+  tick();
+}
+addEventListener('keydown', e => {
+  if (e.target.closest('input,textarea,button,a') || e.metaKey || e.ctrlKey || e.altKey || !P.id) return;
+  if (e.key === ' ') { e.preventDefault(); A.paused ? A.play() : A.pause(); }
+  if (e.key === 'ArrowRight') A.currentTime += 5; if (e.key === 'ArrowLeft') A.currentTime -= 5;
+});
+
+/* ---- where we are ---- */
+const route = () => { const r = location.hash.replace(/^#\/?/, '').split('/'); return r[0].startsWith('~') && !isShip(r[0]) ? [''] : r; };
+/* looks at a ship are dropped when we look at another, maybe from another window.
+   ask again once if that happens here; more and two windows would fight over it */
+let lastAt = null, tries = 0;
+function render() {
+  const [a, b] = route(), v = $('#view'), here = location.hash, moved = here !== lastAt;
+  // an update arriving mid-sentence shouldn't eat the sentence
+  const f = document.activeElement, typed = !moved && f && f.matches('.foot .inp') && f.value ? { n: [...document.querySelectorAll('.foot .inp')].indexOf(f), v: f.value } : null;
+  if (!moved && a === 'share' && f && f.matches('.draft .inp')) { clearTimeout(render.z); render.z = setTimeout(render, 700); return drawSet(); }
+  lastAt = here; const y = scrollY;
+  CARDS.clear(); for (const w of WAVES) if (w !== deckWave) { WAVES.delete(w); sizes.unobserve(w.el); }
+  v.replaceChildren(); drawSet();
+  if (moved) tries = 2;
+  if (a.startsWith('~') && a !== S.ship && !S.subs.has(a) && tries) { tries--; act({ do: 'peek', ship: a }); }
+  if (a === 'share') pageShare(v); else if (a === 'edit') pageEdit(v, +b); else if (a.startsWith('~')) b ? pageTrack(v, a, +b) : pageShip(v, a); else pageFeed(v);
+  for (const c of CARDS) c.fill();
+  for (const w of WAVES) w.draw();
+  scrollTo(0, moved ? 0 : y); tick();
+  if (typed) { const i = document.querySelectorAll('.foot .inp')[typed.n]; if (i) { i.value = typed.v; i.focus(); } }
+}
+addEventListener('hashchange', render);
+loadState().then(() => { render(); listen(); }).catch(() => $('#view').append(none('Your ship isn’t answering.')));
