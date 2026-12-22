@@ -168,7 +168,7 @@ const sizes = new ResizeObserver(es => es.forEach(e => e.target._wave && e.targe
 /* get: () => track; opts: {who, id, pins, queue, flat} */
 function wave(get, o = {}) {
   const cv = h('canvas'), l = h('span', { class: 't l' }), r = h('span', { class: 't r' }), el = h('div', { class: 'wave' }, cv, l, r), say = h('div', { class: 'say', hidden: true });
-  const live = !!o.id; let hover = null, last = '', shown = null, pinned = null;
+  const live = !!o.id; let hover = null, last = '', shown = null, pinned = null, d = null, put, said, here, was = '';
   if (o.pins) el.append(say);
   const w = {
     el,
@@ -193,12 +193,30 @@ function wave(get, o = {}) {
       l.textContent = on ? mmss(at * len(t)) : ''; r.textContent = mmss(t.ms); el.style.setProperty('--at', at);
     },
     tick() {
-      w.draw(); if (!o.pins) return;
+      w.draw(); if (!o.pins) return; w.put();
       const t = get(), ms = A.currentTime * 1000; let c = pinned;
       if (!c && t && isOn(o.who, o.id) && !A.paused) c = t.comments.filter(c => c.pos <= ms && ms - c.pos < 3500).sort((a, b) => b.pos - a.pos)[0];
       if (c === shown) return; shown = c || null;
       say.hidden = !c; for (const e of el.querySelectorAll('.pin')) e.classList.toggle('on', !!c && e._c === c);
       if (c) { say.replaceChildren(h('b', {}, short(c.who)), c.text); const f = c.pos / (len(t) || 1); Object.assign(say.style, f < .5 ? { left: f * 100 + '%', right: '' } : { right: (1 - f) * 100 + '%', left: '' }); }
+    },
+    /* the comment being written, where it will land */
+    compose(draft, btn) {
+      d = draft; here = btn; let held = false; const to = ms => { d.pos = Math.round(Math.min(len(get()), Math.max(0, ms))); w.put(); };
+      put = h('div', { class: 'put', hidden: true, role: 'slider', tabIndex: 0, 'aria-label': 'Where your comment goes',
+        onpointerdown: e => { if (e.button) return; e.preventDefault(); held = true; put.setPointerCapture(e.pointerId); },
+        onpointermove: e => { if (held) to(share(e) * len(get())); }, onpointerup: () => { held = false; }, onpointercancel: () => { held = false; }, onclick: e => e.stopPropagation(),
+        onkeydown: e => { const s = { ArrowLeft: -1, ArrowRight: 1 }[e.key]; if (s) { e.preventDefault(); e.stopPropagation(); to((d.pos ?? spot(o.who, o.id)) + s * 1000); } } }, sigil(S.me));
+      $('.sig', put).removeAttribute('title'); said = h('div', { class: 'said', hidden: true }); el.append(put, said);
+    },
+    put() {
+      const t = get(); if (!d || !t) return;
+      const on = d.on || !!d.text, now = spot(o.who, o.id), ms = Math.min(d.pos ?? now, len(t)), f = ms / (len(t) || 1), far = on && d.pos != null && isOn(o.who, o.id) && Math.abs(now - d.pos) >= 1000;
+      const key = [on, Math.round(f * 2000), mmss(ms), d.text, far && mmss(now)].join(); if (key === was) return; was = key;
+      el.classList.toggle('writing', on); put.hidden = said.hidden = !on; here.hidden = !far; if (far) here.textContent = 'Move to ' + mmss(now);
+      if (!on) return;
+      put.style.left = f * 100 + '%'; put.setAttribute('aria-valuenow', Math.round(ms / 1000)); put.setAttribute('aria-valuemax', Math.round(len(t) / 1000)); put.setAttribute('aria-valuetext', mmss(ms));
+      said.replaceChildren(h('b', {}, mmss(ms)), d.text ? ' ' + d.text : ''); Object.assign(said.style, f < .5 ? { left: f * 100 + '%', right: '' } : { right: (1 - f) * 100 + '%', left: '' });
     },
     pins() {
       for (const e of el.querySelectorAll('.pin')) e.remove();
@@ -209,11 +227,13 @@ function wave(get, o = {}) {
       }
     },
   };
+  const share = e => { const b = el.getBoundingClientRect(); return Math.min(1, Math.max(0, (e.clientX - b.left) / b.width)); };
   if (live) {
-    const f = e => { const b = el.getBoundingClientRect(); return Math.min(1, Math.max(0, (e.clientX - b.left) / b.width)); };
+    const f = share;
     el.addEventListener('pointermove', e => { if (e.pointerType === 'mouse') { hover = f(e); w.draw(); } });
     el.addEventListener('pointerleave', () => { hover = null; w.draw(); });
-    el.addEventListener('click', e => play(o.who, o.id, f(e) * len(get()), o.queue && o.queue()));
+    el.addEventListener('mousedown', e => { if (d && d.on) e.preventDefault(); }); // stay in the comment box
+    el.addEventListener('click', e => { const ms = f(e) * len(get()); if (d && d.text) d.pos = Math.round(ms); play(o.who, o.id, ms, o.queue && o.queue()); w.tick(); });
   }
   el._wave = w; sizes.observe(el); WAVES.add(w); return w;
 }
@@ -227,16 +247,24 @@ const href = (who, id, t) => !WEB ? `${BASE}/${who}${id ? '/' + key(t || find(wh
 const cover = (who, t) => { const box = h('span', { class: 'art' }), src = web(t.art); if (src) box.append(h('img', { alt: '', loading: 'lazy', referrerPolicy: 'no-referrer', src, onerror: () => box.replaceChildren(sigil(who)) })); else box.append(sigil(who)); return box; };
 /* where a new comment goes: where you're listening, or the start */
 const spot = (who, id) => isOn(who, id) ? Math.floor(A.currentTime * 1000) : 0;
-function sayBox(who, id) {
+/* comments being written, kept here so a redraw doesn't lose them.
+   pos: where it was put. null: it rides along with the song */
+const SAYS = new Map();
+function sayBox(who, id, w) {
   if (WEB && !S.me) return h('button', { class: 'inp ask', onclick: askLogin }, 'Log in to comment');
-  let pos = null; // held from the first keystroke, so typing doesn't drift
-  const i = h('input', { class: 'inp', placeholder: 'Comment', maxLength: 500, autocomplete: 'off', 'aria-label': 'Comment', oninput: () => { if (!i.value) pos = null; else pos ??= spot(who, id); } });
+  const k = `${who} ${id}`, d = SAYS.get(k) || { text: '', pos: null }; SAYS.set(k, d); d.on = false;
+  const i = h('input', { class: 'inp', placeholder: 'Comment', maxLength: 500, autocomplete: 'off', 'aria-label': 'Comment', value: d.text,
+    onfocus: () => { d.on = true; w.put(); }, onblur: () => { if (i.isConnected) { d.on = false; w.put(); } },
+    oninput: () => { d.text = i.value; if (!d.text) d.pos = null; else d.pos ??= spot(who, id); w.put(); },
+    onkeydown: e => { if (e.key === 'Escape') { i.value = d.text = ''; d.pos = null; i.blur(); } } });
+  const here = h('button', { class: 'here', type: 'button', hidden: true, onmousedown: e => e.preventDefault(), onclick: () => { d.pos = spot(who, id); w.put(); } });
+  w.compose(d, here);
   return h('form', { onsubmit: async e => {
     e.preventDefault(); const text = i.value.trim(); if (!text) return;
     if (new TextEncoder().encode(text).length > 1000) return toast('Too long');
-    i.disabled = true; const ok = await act({ do: 'comment', ship: who, id, pos: pos ?? spot(who, id), text }); i.disabled = false;
-    if (ok) { i.value = ''; pos = null; }
-  } }, i);
+    i.disabled = true; const ok = await act({ do: 'comment', ship: who, id, pos: d.pos ?? spot(who, id), text }); i.disabled = false;
+    if (ok) { i.value = d.text = ''; d.pos = null; d.on = false; w.put(); }
+  } }, i, here);
 }
 function likeBtn(who, id) {
   const b = h('button', { onclick: () => { const t = find(who, id); if (t) act({ do: 'like', ship: who, id, on: !t.likes.includes(S.me) }); } });
@@ -248,7 +276,7 @@ function card(who, id, queue) {
   const get = () => find(who, id), t = get(), w = wave(get, { who, id, pins: true, queue }), like = likeBtn(who, id), n = h('a', { href: href(who, id), 'aria-label': 'Comments' }), ears = h('span', { class: 'ears' });
   const el = h('article', { class: 'trk' }, h('a', { href: href(who, id), tabIndex: -1 }, cover(who, t)),
     h('div', { class: 'body' }, h('div', { class: 'head' }, playBtn(who, id, queue), h('div', { class: 'grow' }, h('h2', { class: 'ell' }, h('a', { href: href(who, id) }, t.title)), byline(who, t))),
-      w.el, h('div', { class: 'foot' }, like, n, addBtn(who, id), ears, sayBox(who, id))));
+      w.el, h('div', { class: 'foot' }, like, n, addBtn(who, id), ears, sayBox(who, id, w))));
   const c = { who, id, el, fill() { const t = get(); if (!t) return; like._fill(t); n.replaceChildren(icon('talk'), String(t.comments.length || '')); ears.replaceChildren(...(t.plays ? [icon('ear'), String(t.plays)] : [])); ears.title = `${t.plays} ships listened`; w.pins(); w.draw(); w.tick(); } };
   CARDS.add(c); return c;
 }
@@ -299,7 +327,7 @@ function pageTrack(v, who, id) {
     h('div', { class: 'foot' }, like, addBtn(who, id), ears, h('span', { class: 'grow' }), h('span', { class: 'mono' }, bytes(t.size)), h('a', { href: web(t.audio) || null, download: '', target: '_blank', rel: 'noopener noreferrer', 'aria-label': 'Download', title: 'Download' }, icon('down')),
       mine ? [h('a', { href: `${BASE}/edit/${id}`, 'aria-label': 'Edit', title: 'Edit' }, icon('pen')), h('button', { 'aria-label': 'Delete', title: 'Delete', onclick: () => remove(id) }, icon('x'))] : null))),
     mine ? h('div', { class: 'who links' }, levelMenu(t.level, level => act({ do: 'level', id, level })), t.level === 'public' ? copyBtn('/shortwave/' + key(t, id)) : null) : null,
-    t.about ? h('p', { class: 'about' }, t.about) : null, h('div', { class: 'foot' }, sayBox(who, id)), cm].filter(Boolean));
+    t.about ? h('p', { class: 'about' }, t.about) : null, h('div', { class: 'foot' }, sayBox(who, id, w)), cm].filter(Boolean));
   const c = { who, id, fill() {
     const t = get(); if (!t) return; like._fill(t); ears.textContent = t.plays ? `${t.plays} ship${t.plays === 1 ? '' : 's'} listened` : '';
     cm.replaceChildren(...t.comments.map(c => h('div', { class: 'cmt' }, sigil(c.who), h('div', { class: 'grow' }, h('a', { class: 'mono', href: href(c.who), title: c.who }, short(c.who)), ' ', h('button', { class: 'at', onclick: () => play(who, id, c.pos, q()) }, mmss(c.pos)), h('span', { class: 'dim' }, ' · ' + ago(c.at)), h('p', {}, c.text)),
@@ -542,7 +570,7 @@ let lastAt = null, tries = 0;
 function render() {
   const [a, b, c] = route(), v = $('#view'), tid = b && b !== 'list' && a.startsWith('~') ? idOf(tracksOf(a), b, id => href(a, id)) : 0, lid = b === 'list' && c ? idOf(listsOf(a), c, id => lhref(a, id)) : 0, spot = tid || lid ? `${a} ${tid || lid}` : location.pathname, moved = spot !== lastAt;
   // an update arriving mid-sentence shouldn't eat the sentence
-  const f = document.activeElement, typed = !moved && f && f.matches('.foot .inp') && f.value ? { n: [...document.querySelectorAll('.foot .inp')].indexOf(f), v: f.value } : null;
+  const f = document.activeElement, typed = !moved && f && f.matches('.foot input.inp') ? { n: [...document.querySelectorAll('.foot input.inp')].indexOf(f), v: f.value } : null;
   if (!moved && a === 'share' && f && f.matches('.draft .inp')) { clearTimeout(render.z); render.z = setTimeout(render, 700); return drawSet(); }
   lastAt = spot; const y = scrollY;
   CARDS.clear(); for (const w of WAVES) if (w !== deckWave) { WAVES.delete(w); sizes.unobserve(w.el); }
@@ -553,7 +581,7 @@ function render() {
   for (const c of CARDS) c.fill();
   for (const w of WAVES) w.draw();
   scrollTo(0, moved ? 0 : y); tick();
-  if (typed) { const i = document.querySelectorAll('.foot .inp')[typed.n]; if (i) { i.value = typed.v; i.focus(); } }
+  if (typed) { const i = document.querySelectorAll('.foot input.inp')[typed.n]; if (i) { i.value = typed.v; i.focus(); } }
 }
 addEventListener('hashchange', () => { unhash(); render(); });
 addEventListener('popstate', go);
