@@ -292,12 +292,17 @@ function card(who, id, queue) {
 
 /* who may have a thing. the ship enforces it: others are never sent what they can't see */
 const LEVELS = [['private', 'Private'], ['pals', 'Pals'], ['urbit', 'Urbit'], ['public', 'Public']];
-const OPENFILE = 'Hidden on Shortwave, but anyone with the file’s own address can still open it.';
 const rank = l => LEVELS.findIndex(x => x[0] === l);
 const levelName = l => (LEVELS[rank(l)] || [])[1] || '';
 /* songs another ship keeps to its pals stop with us */
 const reach = i => i.who !== S.ship && i.track.level === 'pals' ? 0 : rank(i.track.level);
-const levelMenu = (at, set, label = 'Who can see it', first) => h('select', { class: 'inp lvl', 'aria-label': label, title: label, onchange: e => set(e.target.value, e.target) }, first ? h('option', { value: '', selected: true }, first) : null,
+/* said once, the first time someone picks private or pals */
+function tellOnce() {
+  if (localStorage.getItem('sw-told') || $('#told')) return;
+  const d = h('dialog', { class: 'login', id: 'told', onclose: () => { localStorage.setItem('sw-told', '1'); d.remove(); } }, h('form', { method: 'dialog' }, h('p', {}, 'Private and Pals hide a track on Shortwave. Its file stays in your bucket, where anyone who has the file’s own address can still open it.'), h('div', { class: 'acts' }, h('button', { class: 'btn red' }, 'Got it'))));
+  document.body.append(d); d.showModal();
+}
+const levelMenu = (at, set, label = 'Who can see it', first) => h('select', { class: 'inp lvl', 'aria-label': label, title: label, onchange: e => { const l = e.target.value; set(l, e.target); if (rank(l) < 2) tellOnce(); } }, first ? h('option', { value: '', selected: true }, first) : null,
   LEVELS.map(([k, t]) => h('option', { value: k, selected: k === at, disabled: k === 'pals' && !S.web.pals && at !== k }, k === 'pals' && !S.web.pals ? 'Pals (needs %pals)' : t)));
 function copy(t) { const no = () => prompt('Link', t); navigator.clipboard ? navigator.clipboard.writeText(t).then(() => toast('Link copied'), no) : no(); }
 const copyBtn = path => h('button', { class: 'btn', onclick: () => copy(location.origin + path) }, icon('globe'), 'Copy link');
@@ -365,7 +370,7 @@ function pageTrack(v, who, id) {
     h('div', { class: 'head' }, playBtn(who, id, q), h('div', { class: 'grow' }, h('h2', {}, t.title), byline(who, t))), w.el,
     h('div', { class: 'foot' }, like, addBtn(who, id), ears, h('span', { class: 'grow' }), h('span', { class: 'mono' }, bytes(t.size)), h('a', { href: web(t.audio) || null, download: '', target: '_blank', rel: 'noopener noreferrer', 'aria-label': 'Download', title: 'Download' }, icon('down')),
       mine ? [h('a', { href: `${BASE}/edit/${id}`, 'aria-label': 'Edit', title: 'Edit' }, icon('pen')), h('button', { 'aria-label': 'Delete', title: 'Delete', onclick: () => remove(id) }, icon('x'))] : null))),
-    mine ? h('div', { class: 'who links' }, levelMenu(t.level, level => act({ do: 'level', id, level })), t.level === 'public' ? copyBtn('/shortwave/' + key(t, id)) : null, rank(t.level) < 2 ? h('span', { class: 'dim' }, OPENFILE) : null) : null,
+    mine ? h('div', { class: 'who links' }, levelMenu(t.level, level => act({ do: 'level', id, level })), t.level === 'public' ? copyBtn('/shortwave/' + key(t, id)) : null) : null,
     t.about ? h('p', { class: 'about' }, t.about) : null, h('div', { class: 'foot' }, sayBox(who, id, w)), cm].filter(Boolean));
   const k = `${who} ${id}`, answer = cid => {
     if (WEB && !S.me) return askLogin();
@@ -508,7 +513,7 @@ function pageShare(v) {
   if (DRAFTS.length) {
     const name = h('input', { class: 'inp', placeholder: albumName() || 'Playlist name', value: INTO.name, maxLength: 100, 'aria-label': 'Playlist name', hidden: INTO.list !== 'new', oninput: () => { INTO.name = name.value; } });
     const sel = h('select', { class: 'inp', 'aria-label': 'Playlist', onchange: () => { INTO.list = sel.value; name.hidden = INTO.list !== 'new'; } }, [['', 'No playlist'], ['new', albumName() ? `New: ${albumName()}` : 'New playlist'], ...[...S.lists.values()].map(p => [String(p.id), p.title])].map(([k, t]) => h('option', { value: k, selected: k === INTO.list }, t)));
-    v.append(h('div', { class: 'into' }, levelMenu(shareLevel(), l => { localStorage.setItem('sw-level', l); if (rank(l) < 2) toast(OPENFILE); }), sel, name, h('span', { class: 'grow' }), DRAFTS.length > 1 ? h('button', { class: 'btn red', disabled: DRAFTS.some(d => d.state === 'up' || d.state === 'read'), onclick: shareAll }, `Share all ${DRAFTS.length}`) : null));
+    v.append(h('div', { class: 'into' }, levelMenu(shareLevel(), l => localStorage.setItem('sw-level', l)), sel, name, h('span', { class: 'grow' }), DRAFTS.length > 1 ? h('button', { class: 'btn red', disabled: DRAFTS.some(d => d.state === 'up' || d.state === 'read'), onclick: shareAll }, `Share all ${DRAFTS.length}`) : null));
   }
   for (const d of DRAFTS) {
     const w = wave(() => d, { flat: true }), busy = d.state === 'up'; d.bar = h('i', { style: `width:${d.p * 100}%` });
