@@ -12,6 +12,7 @@ function h(tag, a = {}, ...kids) {
   e.append(...kids.flat(9).filter(x => x != null && x !== false)); return e;
 }
 const PATHS = {
+  people: 'M6 2a3 3 0 110 6 3 3 0 010-6zM.5 14c0-3 2.300-5 5.500-5s5.500 2 5.500 5zM10 2.200a3 3 0 110 5.600 4.500 4.500 0 000-5.600zM12 9.300c2.100.6 3.500 2.300 3.500 4.700H13c0-1.900-.3-3.400-1-4.700z',
   play: 'M4 2l10 6-10 6z', pause: 'M3 2h4v12H3zM9 2h4v12H9z', next: 'M2 2l8 6-8 6zM11 2h3v12h-3z', prev: 'M14 2L6 8l8 6zM2 2h3v12H2z',
   heart: 'M8 14.2L1.9 8.1a3.7 3.7 0 015.2-5.2l.9.9.9-.9a3.7 3.7 0 015.2 5.2z', talk: 'M1.5 2h13v9H8l-3.8 3v-3H1.5z', down: 'M7 1h2v7l2.8-2.8 1.4 1.4L8 11.8 2.8 6.6l1.4-1.4L7 8zM2 13h12v2H2z',
   up: 'M7 11V4.6L4.2 7.4 2.8 6 8 .8 13.2 6l-1.4 1.4L9 4.6V11zM2 13h12v2H2z', x: 'M3.4 2L8 6.6 12.6 2 14 3.4 9.4 8l4.6 4.6-1.4 1.4L8 9.4 3.4 14 2 12.6 6.6 8 2 3.4z',
@@ -53,7 +54,7 @@ async function loadS3() {
 }
 
 /* ship: whose page this is, if it's ours. me: who's looking */
-const S = { ship: '', me: '', host: '', station: false, web: { front: false, pals: false }, mine: new Map(), lists: new Map(), subs: new Map(), blocked: [], pals: [], files: {} };
+const S = { ship: '', me: '', host: '', station: false, web: { front: false, pals: false }, mine: new Map(), lists: new Map(), subs: new Map(), blocked: [], pals: [], found: {}, files: {} };
 const byId = ts => new Map(ts.map(t => [t.id, t]));
 const tracksOf = who => who === S.ship ? S.mine : (S.subs.get(who) || {}).tracks || new Map();
 const listsOf = who => who === S.ship ? S.lists : (S.subs.get(who) || {}).lists || new Map();
@@ -69,7 +70,7 @@ async function loadState() {
   }
   const r = await fetch(BASE + '/api/state'); if (r.status === 403) return location.reload();
   const j = await r.json();
-  Object.assign(S, { ship: j.ship, me: j.ship, web: j.web, mine: byId(j.mine), lists: byId(j.lists), blocked: j.blocked, pals: j.pals, files: j.files });
+  Object.assign(S, { ship: j.ship, me: j.ship, web: j.web, mine: byId(j.mine), lists: byId(j.lists), blocked: j.blocked, ...j.people, files: j.files });
   S.subs = new Map(Object.entries(j.subs).map(([p, s]) => [p, { ...s, tracks: byId(s.tracks), lists: byId(s.lists) }]));
 }
 /* the same changes +apply makes on the ship */
@@ -77,6 +78,7 @@ function take(f) {
   if (f.refused) return toast(`${f.refused} turned that down`);
   if (f.web) { S.web = f.web; return render(); }
   if (f.blocked) { S.blocked = f.blocked; return render(); }
+  if (f.people) { const r = route()[0]; Object.assign(S, f.people); if (r === 'people' || !feed().length) render(); return; }
   if (f.off) { S.subs.delete(f.off); return render(); }
   if (f.sub) { S.subs.set(f.ship, { ...f.sub, tracks: byId(f.sub.tracks), lists: byId(f.sub.lists) }); return render(); }
   const u = f.up, ts = tracksOf(f.ship), t = ts.get(u.id);
@@ -86,7 +88,7 @@ function take(f) {
   if (u.kind === 'gone') { ts.delete(u.id); if (P.who === f.ship && P.id === u.id) stop(); return render(); }
   if (!t) return;
   if (u.kind === 'comment') t.comments.unshift(u.comment);
-  if (u.kind === 'uncomment') t.comments = t.comments.filter(c => c.id !== u.cid);
+  if (u.kind === 'uncomment') t.comments = t.comments.filter(c => c.id !== u.cid && c.re !== u.cid);
   if (u.kind === 'like') t.likes = [...t.likes.filter(p => p !== u.who), ...(u.on ? [u.who] : [])];
   if (u.kind === 'plays') t.plays = u.n;
   for (const c of CARDS) if (c.who === f.ship && c.id === u.id) c.fill();
@@ -104,15 +106,20 @@ function askLogin() {
   document.body.append(d); d.showModal(); i.focus();
 }
 /* live updates, over an eyre channel */
+let pokeApp = null; // to other apps on our ship: (app, mark, json) => did it take it
 function listen() {
   const url = `/~/channel/shortwave-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-  let n = 0, es, shut = false;
+  let n = 0, es, shut = false; const acks = new Map();
   const put = a => fetch(url, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(a) });
   const again = () => { if (shut) return; shut = true; if (es) es.close(); setTimeout(async () => { try { listen(); await loadState(); render(); } catch { } }, 3000); };
+  pokeApp = (app, mark, json) => new Promise(done => {
+    const id = ++n, end = ok => { if (acks.delete(id)) done(ok); }; acks.set(id, end); setTimeout(end, 15000, false);
+    put([{ id, action: 'poke', ship: S.ship.slice(1), app, mark, json }]).then(r => r.ok || end(false), () => end(false));
+  });
   put([{ id: ++n, action: 'subscribe', ship: S.ship.slice(1), app: 'shortwave', path: '/ui' }]).then(r => {
     if (!r.ok) return again();
     es = new EventSource(url);
-    es.onmessage = e => { put([{ id: ++n, action: 'ack', 'event-id': +e.lastEventId }]).catch(() => { }); const m = JSON.parse(e.data); if (m.response === 'diff') take(m.json); if (m.response === 'quit') again(); };
+    es.onmessage = e => { put([{ id: ++n, action: 'ack', 'event-id': +e.lastEventId }]).catch(() => { }); const m = JSON.parse(e.data); if (m.response === 'diff') take(m.json); if (m.response === 'poke' && acks.has(m.id)) acks.get(m.id)(!m.err); if (m.response === 'quit') again(); };
     es.onerror = () => { if (es.readyState === EventSource.CLOSED) again(); };
   }).catch(again);
   addEventListener('pagehide', () => { if (!shut) navigator.sendBeacon && fetch(url, { method: 'PUT', keepalive: true, headers: { 'content-type': 'application/json' }, body: JSON.stringify([{ id: ++n, action: 'delete' }]) }); });
@@ -164,11 +171,12 @@ const playBtn = (who, id, queue) => h('button', { class: 'play', 'data-play': `$
 
 /* ---- waveform ---- */
 const WAVES = new Set();
+const repliesTo = (t, c) => t.comments.filter(r => r.re === c.id).reverse(); // oldest first
 const sizes = new ResizeObserver(es => es.forEach(e => e.target._wave && e.target._wave.draw(true)));
 /* get: () => track; opts: {who, id, pins, queue, flat} */
 function wave(get, o = {}) {
   const cv = h('canvas'), l = h('span', { class: 't l' }), r = h('span', { class: 't r' }), el = h('div', { class: 'wave' }, cv, l, r), say = h('div', { class: 'say', hidden: true });
-  const live = !!o.id; let hover = null, last = '', shown = null, pinned = null, d = null, put, said, here, was = '';
+  const live = !!o.id; let hover = null, last = '', shown = '', pinned = null, d = null, put, said, here, was = '';
   if (o.pins) el.append(say);
   const w = {
     el,
@@ -195,10 +203,10 @@ function wave(get, o = {}) {
     tick() {
       w.draw(); if (!o.pins) return; w.put();
       const t = get(), ms = A.currentTime * 1000; let c = pinned;
-      if (!c && t && isOn(o.who, o.id) && !A.paused) c = t.comments.filter(c => c.pos <= ms && ms - c.pos < 3500).sort((a, b) => b.pos - a.pos)[0];
-      if (c === shown) return; shown = c || null;
+      if (!c && t && isOn(o.who, o.id) && !A.paused) c = t.comments.filter(c => c.re == null && c.pos <= ms && ms - c.pos < 3500).sort((a, b) => b.pos - a.pos)[0];
+      const rs = c ? repliesTo(t, c) : [], mark = c ? c.id + ' ' + rs.length : ''; if (mark === shown) return; shown = mark;
       say.hidden = !c; for (const e of el.querySelectorAll('.pin')) e.classList.toggle('on', !!c && e._c === c);
-      if (c) { say.replaceChildren(h('b', {}, short(c.who)), c.text); const f = c.pos / (len(t) || 1); Object.assign(say.style, f < .5 ? { left: f * 100 + '%', right: '' } : { right: (1 - f) * 100 + '%', left: '' }); }
+      if (c) { say.replaceChildren(h('b', {}, short(c.who)), c.text, ...rs.slice(0, 3).map(r => h('div', { class: 're' }, h('b', {}, short(r.who)), r.text)), rs.length > 3 ? h('div', { class: 're' }, `+${rs.length - 3}`) : ''); const f = c.pos / (len(t) || 1); Object.assign(say.style, f < .5 ? { left: f * 100 + '%', right: '' } : { right: (1 - f) * 100 + '%', left: '' }); }
     },
     /* the comment being written, where it will land */
     compose(draft, btn) {
@@ -220,8 +228,8 @@ function wave(get, o = {}) {
     },
     pins() {
       for (const e of el.querySelectorAll('.pin')) e.remove();
-      const t = get(); if (!t) return; pinned = null;
-      for (const c of [...t.comments].slice(0, 150)) {
+      const t = get(); if (!t) return; pinned = shown = null;
+      for (const c of t.comments.filter(c => c.re == null).slice(0, 150)) {
         const e = h('span', { class: 'pin', onpointerenter: () => { pinned = c; w.tick(); }, onpointerleave: () => { pinned = null; w.tick(); } }, sigil(c.who));
         e._c = c; $('.sig', e).removeAttribute('title'); e.style.left = `clamp(8px, ${c.pos / (t.ms || 1) * 100}%, 100% - 8px)`; el.append(e);
       }
@@ -284,6 +292,7 @@ function card(who, id, queue) {
 
 /* who may have a thing. the ship enforces it: others are never sent what they can't see */
 const LEVELS = [['private', 'Private'], ['pals', 'Pals'], ['urbit', 'Urbit'], ['public', 'Public']];
+const OPENFILE = 'Hidden on Shortwave, but anyone with the file’s own address can still open it.';
 const rank = l => LEVELS.findIndex(x => x[0] === l);
 const levelName = l => (LEVELS[rank(l)] || [])[1] || '';
 /* songs another ship keeps to its pals stop with us */
@@ -301,10 +310,38 @@ function pageFeed(v) {
   const l = feed(), q = feedQueue;
   shelf(v, [S.ship, ...[...S.subs].filter(([, s]) => s.follow).map(([p]) => p)]);
   if (!l.length) {
-    const pals = S.pals.filter(p => p !== S.ship && !S.subs.has(p)).slice(0, 24);
-    v.append(none(h('p', {}, 'Dead air.'), pals.length ? h('div', { class: 'pals' }, pals.map(tune)) : null, h('div', {}, h('a', { class: 'btn', href: BASE + '/share' }, icon('up'), 'Share a track'))));
+    const on = onAir().filter(p => !S.subs.get(p)?.follow).slice(0, 24);
+    v.append(none(h('p', {}, 'Dead air.'), on.length ? h('div', { class: 'pals' }, on.map(tune)) : null, h('div', { class: 'pals' }, h('a', { class: 'btn', href: BASE + '/people' }, icon('people'), 'Find people'), h('a', { class: 'btn', href: BASE + '/share' }, icon('up'), 'Share a track'))));
   }
   for (const x of l.slice(0, 200)) v.append(card(x.who, x.t.id, q).el);
+}
+/* pals who have %shortwave, those with most to hear first */
+const onAir = () => Object.keys(S.found).filter(p => p !== S.ship).sort((a, b) => S.found[b] - S.found[a] || (a < b ? -1 : 1));
+function pagePeople(v) {
+  const on = onAir(), off = S.pals.filter(p => p !== S.ship && !(p in S.found)).sort(), sent = invited();
+  const i = h('input', { class: 'inp mono', placeholder: '~ship', autocomplete: 'off', autocapitalize: 'off', 'aria-label': 'Ship to invite' });
+  const row = (p, sub, ...b) => h('div', { class: 'cmt per' }, sigil(p), h('div', { class: 'grow' }, h('a', { class: 'mono', href: href(p), title: p }, short(p)), h('div', { class: 'dim' }, sub)), ...b);
+  v.append(h('div', { class: 'who' }, h('h1', { class: 'grow' }, 'People'), h('form', { class: 'inv', onsubmit: e => { e.preventDefault(); const p = '~' + i.value.trim().toLowerCase().replace(/^~/, ''); if (!isShip(p) || p === S.ship) return toast('That isn’t a ship to invite'); askInvite(p); } }, i, h('button', { class: 'btn' }, icon('talk'), 'Invite'))));
+  if (!S.web.pals) v.append(none('With %pals installed, friends who have Shortwave show up here.')); else if (!S.pals.length) v.append(none('Add ships in %pals and those with Shortwave show up here.'));
+  if (on.length) v.append(h('h2', { class: 'sec' }, 'On Shortwave'), ...on.map(p => { const f = S.subs.get(p)?.follow, n = S.found[p]; return row(p, n ? `${n} track${n === 1 ? '' : 's'}` : 'Nothing on air yet', h('button', { class: 'btn' + (f ? '' : ' red'), onclick: () => act({ do: f ? 'unfollow' : 'follow', ship: p }) }, f ? 'Unfollow' : 'Follow')); }));
+  if (off.length) v.append(h('h2', { class: 'sec' }, 'Not seen here yet'), ...off.map(p => row(p, sent[p] ? 'Invited ' + (ago(sent[p]) === 'now' ? 'just now' : ago(sent[p]) + ' ago') : '', h('button', { class: 'btn', onclick: () => askInvite(p) }, icon('talk'), sent[p] ? 'Invite again' : 'Invite'))));
+}
+/* an invitation is an ordinary Tlon message from us. they see it before it goes */
+const HOME = '~nosfyl/shortwave';
+const invited = () => { try { return JSON.parse(localStorage.getItem('sw-invited')) || {}; } catch { return {}; } };
+function dm(to, text) {
+  const ms = Date.now(), da = 170141184475152167957503069145530368000n + BigInt(ms) * 18446744073709551616n / 1000n, ud = String(da).replace(/\B(?=(\d{3})+$)/g, '.');
+  const words = text.split('\n').flatMap((l, i) => [...(i ? [{ break: null }] : []), ...(l ? [l] : [])]);
+  return pokeApp('chat', 'chat-dm-action-2', { ship: to, diff: { id: `${S.ship}/${ud}`, delta: { add: { time: null, essay: { content: [{ inline: words }, { block: { cite: { desk: { flag: HOME, where: '/' } } } }], author: S.ship, sent: ms, kind: '/chat', meta: null, blob: null } } } } });
+}
+function askInvite(p) {
+  const t = h('textarea', { class: 'inp', rows: 5, maxLength: 1000, 'aria-label': 'Message', value: `I’m sharing music on Shortwave, an Urbit app. Come tune in!\n\nTo install it, search for ${HOME.split('/')[0]} in Landscape and pick Shortwave.` }), go = h('button', { class: 'btn red' }, 'Send');
+  const d = h('dialog', { class: 'login', onclose: () => d.remove() }, h('form', { onsubmit: async e => {
+    e.preventDefault(); const text = t.value.trim(); if (!text) return; go.disabled = true; const ok = await dm(p, text); go.disabled = false;
+    if (!ok) return toast('Tlon didn’t take that. Is it installed and running?');
+    localStorage.setItem('sw-invited', JSON.stringify({ ...invited(), [p]: Date.now() })); d.close(); toast(`Sent to ${short(p)}`); if (route()[0] === 'people') render();
+  } }, h('p', {}, 'Tlon message to ', h('b', { class: 'mono' }, short(p))), t, h('div', { class: 'acts' }, h('button', { class: 'btn', type: 'button', onclick: () => d.close() }, 'Cancel'), go)));
+  document.body.append(d); d.showModal(); t.focus();
 }
 function pageShip(v, who) {
   const s = S.subs.get(who), mine = who === S.ship, l = list(who), q = () => list(who).map(inQueue), blocked = S.blocked.includes(who);
@@ -313,12 +350,13 @@ function pageShip(v, who) {
       h('button', { class: 'btn', 'aria-pressed': String(S.web.front), title: 'A web page listing everything that’s Public', onclick: () => act({ do: 'station', on: !S.web.front }) }, icon('globe'), S.web.front ? 'Web page on' : 'Web page off'), S.web.front ? copyBtn('/shortwave') : null, h('a', { class: 'btn', href: BASE + '/share' }, icon('up'), 'Share')] : [h('button', { class: 'btn' + (s && s.follow ? '' : ' red'), onclick: () => s && s.follow ? (nav(BASE), act({ do: 'unfollow', ship: who })) : act({ do: 'follow', ship: who }) }, s && s.follow ? 'Unfollow' : 'Follow'),
       h('button', { class: 'btn', onclick: () => act({ do: blocked ? 'unblock' : 'block', ship: who }) }, blocked ? 'Unblock' : 'Block')]));
   if (!mine && !s && !tries) v.append(none(h('button', { class: 'btn', onclick: () => act({ do: 'peek', ship: who }) }, 'Tune in')));
-  else if (!mine && (!s || s.status === 'wait')) v.append(none(`Waiting for ${short(who)}. They may be offline, or not have %shortwave.`));
+  else if (!mine && (!s || s.status === 'wait')) v.append(none(`Waiting for ${short(who)}. They may be offline, or not have %shortwave.`, h('div', {}, h('button', { class: 'btn', onclick: () => askInvite(who) }, icon('talk'), 'Invite'))));
   else if (!mine && s.status === 'nope') v.append(none(`${short(who)} isn’t letting us in.`, h('div', {}, h('button', { class: 'btn', onclick: () => act({ do: 'peek', ship: who }) }, 'Try again'))));
   else if (!l.length) v.append(none('Nothing on air yet.'));
   shelf(v, [who]);
   for (const x of l) v.append(card(who, x.t.id, q).el);
 }
+let REPLY = null; // the answer being written: its form is kept through redraws
 function pageTrack(v, who, id) {
   const get = () => find(who, id), t = get();
   if (!t) { const s = S.subs.get(who); return v.append(none(who !== S.ship && (!s || s.status === 'wait') ? `Waiting for ${short(who)}.` : 'That track is gone.')); }
@@ -327,12 +365,26 @@ function pageTrack(v, who, id) {
     h('div', { class: 'head' }, playBtn(who, id, q), h('div', { class: 'grow' }, h('h2', {}, t.title), byline(who, t))), w.el,
     h('div', { class: 'foot' }, like, addBtn(who, id), ears, h('span', { class: 'grow' }), h('span', { class: 'mono' }, bytes(t.size)), h('a', { href: web(t.audio) || null, download: '', target: '_blank', rel: 'noopener noreferrer', 'aria-label': 'Download', title: 'Download' }, icon('down')),
       mine ? [h('a', { href: `${BASE}/edit/${id}`, 'aria-label': 'Edit', title: 'Edit' }, icon('pen')), h('button', { 'aria-label': 'Delete', title: 'Delete', onclick: () => remove(id) }, icon('x'))] : null))),
-    mine ? h('div', { class: 'who links' }, levelMenu(t.level, level => act({ do: 'level', id, level })), t.level === 'public' ? copyBtn('/shortwave/' + key(t, id)) : null) : null,
+    mine ? h('div', { class: 'who links' }, levelMenu(t.level, level => act({ do: 'level', id, level })), t.level === 'public' ? copyBtn('/shortwave/' + key(t, id)) : null, rank(t.level) < 2 ? h('span', { class: 'dim' }, OPENFILE) : null) : null,
     t.about ? h('p', { class: 'about' }, t.about) : null, h('div', { class: 'foot' }, sayBox(who, id, w)), cm].filter(Boolean));
+  const k = `${who} ${id}`, answer = cid => {
+    if (WEB && !S.me) return askLogin();
+    const shut = () => { REPLY = null; c.fill(); };
+    const i = h('input', { class: 'inp', placeholder: 'Reply', maxLength: 500, autocomplete: 'off', 'aria-label': 'Reply', onkeydown: e => { if (e.key === 'Escape') shut(); } });
+    REPLY = { k, cid, i, el: h('form', { class: 'cmt re', onsubmit: async e => {
+      e.preventDefault(); const text = i.value.trim(); if (!text) return; if (new TextEncoder().encode(text).length > 1000) return toast('Too long');
+      i.disabled = true; const ok = await act({ do: 'comment', ship: who, id, pos: 0, text, re: cid }); i.disabled = false; if (ok && REPLY && REPLY.i === i) shut();
+    } }, sigil(S.me), i, h('button', { class: 'btn' }, 'Reply')) };
+    c.fill(); i.focus();
+  };
   const c = { who, id, fill() {
     const t = get(); if (!t) return; like._fill(t); ears.textContent = t.plays ? `${t.plays} ship${t.plays === 1 ? '' : 's'} listened` : '';
-    cm.replaceChildren(...t.comments.map(c => h('div', { class: 'cmt' }, sigil(c.who), h('div', { class: 'grow' }, h('a', { class: 'mono', href: href(c.who), title: c.who }, short(c.who)), ' ', h('button', { class: 'at', onclick: () => play(who, id, c.pos, q()) }, mmss(c.pos)), h('span', { class: 'dim' }, ' · ' + ago(c.at)), h('p', {}, c.text)),
-      mine || c.who === S.me ? h('button', { class: 'x', 'aria-label': 'Delete comment', onclick: () => act({ do: 'uncomment', ship: who, id, cid: c.id }) }, icon('x')) : null)));
+    const drop = (c, n) => { if (!n || confirm(`Delete this and ${n === 1 ? 'the reply' : `the ${n} replies`} to it?`)) act({ do: 'uncomment', ship: who, id, cid: c.id }); };
+    const row = (c, root, n) => h('div', { class: 'cmt' + (c === root ? '' : ' re') }, sigil(c.who), h('div', { class: 'grow' }, h('a', { class: 'mono', href: href(c.who), title: c.who }, short(c.who)), ' ', c === root ? h('button', { class: 'at', onclick: () => play(who, id, c.pos, q()) }, mmss(c.pos)) : null, h('span', { class: 'dim' }, (c === root ? ' · ' : '') + ago(c.at)),
+      h('button', { class: 'ans', onclick: () => answer(root.id) }, 'Reply'), h('p', {}, c.text)),
+      mine || c.who === S.me ? h('button', { class: 'x', 'aria-label': 'Delete comment', onclick: () => drop(c, n) }, icon('x')) : null);
+    const roots = t.comments.filter(c => c.re == null), f = REPLY && REPLY.k === k ? REPLY : null, had = f && document.activeElement === f.i; if (f && !roots.some(c => c.id === f.cid)) REPLY = null;
+    cm.replaceChildren(...roots.flatMap(c => { const rs = repliesTo(t, c); return [row(c, c, rs.length), ...rs.map(r => row(r, c, 0)), f && f.cid === c.id ? f.el : null]; }).filter(Boolean)); if (had && f.i.isConnected) f.i.focus();
     w.pins(); w.draw(); w.tick();
   } };
   CARDS.add(c);
@@ -413,7 +465,7 @@ async function addFiles(files) {
 /* can anyone fetch it? other ships will play straight from this address */
 const canPlay = url => new Promise(ok => { const a = new Audio(); a.preload = 'metadata'; const end = v => { clearTimeout(z); a.removeAttribute('src'); ok(v); }, z = setTimeout(() => end(false), 15000); a.onloadedmetadata = () => end(true); a.onerror = () => end(false); a.src = url; });
 const slug = s => s.normalize('NFKD').replace(/\p{M}/gu, '').replace(/[^\w]+/g, '-').replace(/^-+|-+$/g, '').toLowerCase().slice(0, 60) || 'track';
-const newKey = (title, ext) => `shortwave/${Date.now().toString(36)}-${slug(title)}.${ext}`;
+const newKey = (title, ext) => `shortwave/${S.ship}/${Date.now().toString(36)}-${slug(title)}.${ext}`;
 /* which playlist new tracks go in: '' none, a number, or 'new' with a name */
 const INTO = { list: '', name: '' };
 const shareLevel = () => { const l = localStorage.getItem('sw-level'); return rank(l) < 0 || (l === 'pals' && !S.web.pals) ? 'urbit' : l; };
@@ -456,7 +508,7 @@ function pageShare(v) {
   if (DRAFTS.length) {
     const name = h('input', { class: 'inp', placeholder: albumName() || 'Playlist name', value: INTO.name, maxLength: 100, 'aria-label': 'Playlist name', hidden: INTO.list !== 'new', oninput: () => { INTO.name = name.value; } });
     const sel = h('select', { class: 'inp', 'aria-label': 'Playlist', onchange: () => { INTO.list = sel.value; name.hidden = INTO.list !== 'new'; } }, [['', 'No playlist'], ['new', albumName() ? `New: ${albumName()}` : 'New playlist'], ...[...S.lists.values()].map(p => [String(p.id), p.title])].map(([k, t]) => h('option', { value: k, selected: k === INTO.list }, t)));
-    v.append(h('div', { class: 'into' }, levelMenu(shareLevel(), l => localStorage.setItem('sw-level', l)), sel, name, h('span', { class: 'grow' }), DRAFTS.length > 1 ? h('button', { class: 'btn red', disabled: DRAFTS.some(d => d.state === 'up' || d.state === 'read'), onclick: shareAll }, `Share all ${DRAFTS.length}`) : null));
+    v.append(h('div', { class: 'into' }, levelMenu(shareLevel(), l => { localStorage.setItem('sw-level', l); if (rank(l) < 2) toast(OPENFILE); }), sel, name, h('span', { class: 'grow' }), DRAFTS.length > 1 ? h('button', { class: 'btn red', disabled: DRAFTS.some(d => d.state === 'up' || d.state === 'read'), onclick: shareAll }, `Share all ${DRAFTS.length}`) : null));
   }
   for (const d of DRAFTS) {
     const w = wave(() => d, { flat: true }), busy = d.state === 'up'; d.bar = h('i', { style: `width:${d.p * 100}%` });
@@ -523,7 +575,7 @@ function drawSet() {
     if (!set) {
       const i = h('input', { class: 'inp mono tuner', placeholder: '~ship', autocomplete: 'off', autocapitalize: 'off', 'aria-label': 'Tune to a ship' });
       $('#set').append(h('div', { class: 'face' }, h('a', { class: 'brand', href: BASE }, 'Shortwave'), h('nav', { class: 'dial', 'aria-label': 'Stations' }, set = h('div', { class: 'scale' })),
-        h('div', { class: 'knobs' }, h('form', { onsubmit: e => { e.preventDefault(); const p = '~' + i.value.trim().toLowerCase().replace(/^~/, ''); if (!isShip(p)) return toast('That isn’t a ship'); i.value = ''; i.blur(); nav(href(p)); } }, i), h('a', { class: 'btn sq red', href: BASE + '/share', 'aria-label': 'Share a track', title: 'Share a track' }, icon('up')))));
+        h('div', { class: 'knobs' }, h('form', { onsubmit: e => { e.preventDefault(); const p = '~' + i.value.trim().toLowerCase().replace(/^~/, ''); if (!isShip(p)) return toast('That isn’t a ship'); i.value = ''; i.blur(); nav(href(p)); } }, i), h('a', { class: 'btn sq', href: BASE + '/people', 'aria-label': 'People', title: 'People' }, icon('people')), h('a', { class: 'btn sq red', href: BASE + '/share', 'aria-label': 'Share a track', title: 'Share a track' }, icon('up')))));
     }
     const nd = $('.needle') || h('i', { class: 'needle' });
     const stn = (p, top, sub) => h('a', { class: `stn ${S.subs.get(p)?.status || ''}${at === p ? ' on' : ''}`, href: p ? href(p) : BASE, title: p || 'Everyone', 'aria-current': at === p ? 'page' : null }, h('b', {}, top), h('span', { class: 'ell' }, sub));
@@ -578,7 +630,7 @@ function render() {
   v.replaceChildren(); drawSet();
   if (moved) tries = 2;
   if (a.startsWith('~') && a !== S.ship && !S.subs.has(a) && tries) { tries--; act({ do: 'peek', ship: a }); }
-  if (a === 'share') pageShare(v); else if (a === 'edit') pageEdit(v, +b); else if (a === 'edit-list') pageEditList(v, +b); else if (b === 'list') pageList(v, a, lid); else if (a.startsWith('~')) b ? pageTrack(v, a, tid) : pageShip(v, a); else pageFeed(v);
+  if (a === 'share') pageShare(v); else if (a === 'people') pagePeople(v); else if (a === 'edit') pageEdit(v, +b); else if (a === 'edit-list') pageEditList(v, +b); else if (b === 'list') pageList(v, a, lid); else if (a.startsWith('~')) b ? pageTrack(v, a, tid) : pageShip(v, a); else pageFeed(v);
   for (const c of CARDS) c.fill();
   for (const w of WAVES) w.draw();
   scrollTo(0, moved ? 0 : y); tick();

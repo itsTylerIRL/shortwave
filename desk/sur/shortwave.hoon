@@ -5,7 +5,9 @@
 ::  whole web
 +$  level  ?(%private %pals %urbit %public)
 ::  pos: where in the track the comment sits, in ms
-+$  comment  [id=@ud who=ship at=@da pos=@ud text=@t]
+::  re: the comment this one answers.  threads are one deep, and a reply
+::  sits where its thread does
++$  comment  [id=@ud who=ship at=@da pos=@ud text=@t re=(unit @ud)]
 ::  slug: its name in links, unique on its ship.  chosen by the host
 ::  peaks: the waveform, two hex digits a bar.  comments: newest first
 ::  plays: how many ships have listened (which ones stays with the host)
@@ -43,7 +45,7 @@
   ==
 +$  playlists  (map @ud playlist)
 +$  station  [=tracks lists=playlists]
-::  facts on /v4/station/<listener>: everything they may see, then changes
+::  facts on /v5/station/<listener>: everything they may see, then changes
 +$  update
   $%  [%init =station]
       [%list =playlist]
@@ -58,7 +60,7 @@
 ::  pokes from any ship, about one of the host's tracks
 +$  action  [id=@ud =deed]
 +$  deed
-  $%  [%comment pos=@ud text=@t]
+  $%  [%comment pos=@ud text=@t re=(unit @ud)]
       [%uncomment cid=@ud]
       [%like on=?]
       [%heard ~]
