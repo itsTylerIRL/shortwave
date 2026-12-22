@@ -102,6 +102,9 @@ main { max-width: 1112px; margin: 0 auto; padding: 0 16px 24px; }
 .cmt .x { color: var(--dim); align-self: center; padding: 8px; }
 .cmt .x:hover { color: var(--red); }
 
+.lvl { width: auto; min-height: 34px; }
+.tag { display: inline-block; margin-left: 8px; padding: 0 5px; border: 1px solid currentColor; border-radius: 2px; font: 11px/1.5 var(--sans); }
+
 /* playlists */
 .shelf { display: flex; gap: 14px; overflow-x: auto; padding: 16px 0; border-bottom: 1px solid var(--line); scrollbar-width: thin; }
 .plist { flex: 0 0 132px; min-width: 0; }

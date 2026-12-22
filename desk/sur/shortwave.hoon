@@ -1,11 +1,13 @@
 ::  shortwave: shared types
 ::
 |%
+::  who may have a thing: only its owner, mutual %pals, any ship, or the
+::  whole web
++$  level  ?(%private %pals %urbit %public)
 ::  pos: where in the track the comment sits, in ms
 +$  comment  [id=@ud who=ship at=@da pos=@ud text=@t]
 ::  peaks: the waveform, two hex digits a bar.  comments: newest first
 ::  plays: how many ships have listened (which ones stays with the host)
-::  open: the host lets anyone on the web hear it
 +$  track
   $:  id=@ud
       title=@t
@@ -21,7 +23,7 @@
       plays=@ud
       likes=(set ship)
       comments=(list comment)
-      open=?
+      =level
   ==
 +$  tracks  (map @ud track)
 ::  a song in a playlist, from any ship.  the track is a copy without its
@@ -33,11 +35,12 @@
       about=@t
       art=@t
       at=@da
+      =level
       items=(list item)
   ==
 +$  playlists  (map @ud playlist)
 +$  station  [=tracks lists=playlists]
-::  facts on /v2/station: everything, then each change
+::  facts on /v3/station/<listener>: everything they may see, then changes
 +$  update
   $%  [%init =station]
       [%list =playlist]

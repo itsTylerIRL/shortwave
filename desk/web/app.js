@@ -53,7 +53,7 @@ async function loadS3() {
 }
 
 /* ship: whose page this is, if it's ours. me: who's looking */
-const S = { ship: '', me: '', host: '', station: false, web: { front: false, open: [], lists: [] }, mine: new Map(), lists: new Map(), subs: new Map(), blocked: [], pals: [], files: {} };
+const S = { ship: '', me: '', host: '', station: false, web: { front: false, pals: false }, mine: new Map(), lists: new Map(), subs: new Map(), blocked: [], pals: [], files: {} };
 const byId = ts => new Map(ts.map(t => [t.id, t]));
 const tracksOf = who => who === S.ship ? S.mine : (S.subs.get(who) || {}).tracks || new Map();
 const listsOf = who => who === S.ship ? S.lists : (S.subs.get(who) || {}).lists || new Map();
@@ -241,7 +241,7 @@ function likeBtn(who, id) {
   b._fill = t => { const on = t.likes.includes(S.me); b.className = on ? 'liked' : ''; b.setAttribute('aria-pressed', on); b.setAttribute('aria-label', 'Like'); b.title = t.likes.slice(0, 20).join(' '); b.replaceChildren(icon('heart'), String((t.nlikes ?? t.likes.length) || '')); };
   return b;
 }
-function byline(who, t) { return h('div', { class: 'by ell' }, t.artist ? t.artist + ' · ' : '', h('a', { class: 'mono', href: href(who) }, short(who)), ' · ' + ago(t.at)); }
+function byline(who, t) { return h('div', { class: 'by ell' }, t.artist ? t.artist + ' · ' : '', h('a', { class: 'mono', href: href(who) }, short(who)), ' · ' + ago(t.at), tag(who, t)); }
 function card(who, id, queue) {
   const get = () => find(who, id), t = get(), w = wave(get, { who, id, pins: true, queue }), like = likeBtn(who, id), n = h('a', { href: href(who, id), 'aria-label': 'Comments' }), ears = h('span', { class: 'ears' });
   const el = h('article', { class: 'trk' }, h('a', { href: href(who, id), tabIndex: -1 }, cover(who, t)),
@@ -251,11 +251,17 @@ function card(who, id, queue) {
   CARDS.add(c); return c;
 }
 
-/* public links. off: only ships on Shortwave see it */
+/* who may have a thing. the ship enforces it: others are never sent what they can't see */
+const LEVELS = [['private', 'Private'], ['pals', 'Pals'], ['urbit', 'Urbit'], ['public', 'Public']];
+const rank = l => LEVELS.findIndex(x => x[0] === l);
+const levelName = l => (LEVELS[rank(l)] || [])[1] || '';
+/* songs another ship keeps to its pals stop with us */
+const reach = i => i.who !== S.ship && i.track.level === 'pals' ? 0 : rank(i.track.level);
+const levelMenu = (at, set, label = 'Who can see it', first) => h('select', { class: 'inp lvl', 'aria-label': label, title: label, onchange: e => set(e.target.value, e.target) }, first ? h('option', { value: '', selected: true }, first) : null,
+  LEVELS.map(([k, t]) => h('option', { value: k, selected: k === at, disabled: k === 'pals' && !S.web.pals && at !== k }, k === 'pals' && !S.web.pals ? 'Pals (needs %pals)' : t)));
 function copy(t) { const no = () => prompt('Link', t); navigator.clipboard ? navigator.clipboard.writeText(t).then(() => toast('Link copied'), no) : no(); }
-function linkBtns(on, set, path, held) {
-  return [h('button', { class: 'btn', disabled: !!held, 'aria-pressed': String(on), title: held || '', onclick: () => act({ ...set, on: !on }) }, icon('globe'), on ? 'Public' : 'Private'), on ? h('button', { class: 'btn', onclick: () => copy(location.origin + path) }, 'Copy link') : null];
-}
+const copyBtn = path => h('button', { class: 'btn', onclick: () => copy(location.origin + path) }, icon('globe'), 'Copy link');
+const tag = (who, t) => WEB || t.level === 'urbit' || (who !== S.ship && t.level === 'public') ? null : h('span', { class: 'tag' }, levelName(t.level));
 /* ---- pages ---- */
 const none = (...k) => h('div', { class: 'none' }, ...k);
 const tune = p => h('button', { class: 'btn', onclick: () => { location.hash = href(p); } }, sigil(p, 18), h('span', { class: 'mono' }, short(p)));
@@ -272,7 +278,8 @@ function pageFeed(v) {
 function pageShip(v, who) {
   const s = S.subs.get(who), mine = who === S.ship, l = list(who), q = () => list(who).map(inQueue), blocked = S.blocked.includes(who);
   v.append(h('div', { class: 'who' }, sigil(who, 44), h('div', { class: 'grow' }, h('h1', { class: 'ell', title: who }, short(who)), h('div', { class: 'dim' }, `${freq(who)} MHz · ${l.length} track${l.length === 1 ? '' : 's'}`)),
-    WEB ? null : mine ? [linkBtns(S.web.front, { do: 'station' }, '/shortwave'), h('a', { class: 'btn', href: '#/share' }, icon('up'), 'Share')] : [h('button', { class: 'btn' + (s && s.follow ? '' : ' red'), onclick: () => s && s.follow ? (location.hash = '#/', act({ do: 'unfollow', ship: who })) : act({ do: 'follow', ship: who }) }, s && s.follow ? 'Unfollow' : 'Follow'),
+    WEB ? null : mine ? [l.length ? levelMenu('', async (level, e) => { e.value = ''; if (confirm(`Set all ${l.length} tracks to ${levelName(level)}?`)) act({ do: 'level-all', level }); }, 'Set every track', 'Set all…') : null,
+      h('button', { class: 'btn', 'aria-pressed': String(S.web.front), title: 'A web page listing everything that’s Public', onclick: () => act({ do: 'station', on: !S.web.front }) }, icon('globe'), S.web.front ? 'Web page on' : 'Web page off'), S.web.front ? copyBtn('/shortwave') : null, h('a', { class: 'btn', href: '#/share' }, icon('up'), 'Share')] : [h('button', { class: 'btn' + (s && s.follow ? '' : ' red'), onclick: () => s && s.follow ? (location.hash = '#/', act({ do: 'unfollow', ship: who })) : act({ do: 'follow', ship: who }) }, s && s.follow ? 'Unfollow' : 'Follow'),
       h('button', { class: 'btn', onclick: () => act({ do: blocked ? 'unblock' : 'block', ship: who }) }, blocked ? 'Unblock' : 'Block')]));
   if (!mine && !s && !tries) v.append(none(h('button', { class: 'btn', onclick: () => act({ do: 'peek', ship: who }) }, 'Tune in')));
   else if (!mine && (!s || s.status === 'wait')) v.append(none(`Waiting for ${short(who)}. They may be offline, or not have %shortwave.`));
@@ -289,7 +296,7 @@ function pageTrack(v, who, id) {
     h('div', { class: 'head' }, playBtn(who, id, q), h('div', { class: 'grow' }, h('h2', {}, t.title), byline(who, t))), w.el,
     h('div', { class: 'foot' }, like, addBtn(who, id), ears, h('span', { class: 'grow' }), h('span', { class: 'mono' }, bytes(t.size)), h('a', { href: web(t.audio) || null, download: '', target: '_blank', rel: 'noopener noreferrer', 'aria-label': 'Download', title: 'Download' }, icon('down')),
       mine ? [h('a', { href: `#/edit/${id}`, 'aria-label': 'Edit', title: 'Edit' }, icon('pen')), h('button', { 'aria-label': 'Delete', title: 'Delete', onclick: () => remove(id) }, icon('x'))] : null))),
-    mine ? h('div', { class: 'who links' }, linkBtns(t.open, { do: 'publish', id }, '/shortwave/' + id, t.open && !S.web.open.includes(id) && (S.web.front ? 'Your whole page is public' : 'It’s in a public playlist'))) : null,
+    mine ? h('div', { class: 'who links' }, levelMenu(t.level, level => act({ do: 'level', id, level })), t.level === 'public' ? copyBtn('/shortwave/' + id) : null) : null,
     t.about ? h('p', { class: 'about' }, t.about) : null, h('div', { class: 'foot' }, sayBox(who, id)), cm].filter(Boolean));
   const c = { who, id, fill() {
     const t = get(); if (!t) return; like._fill(t); ears.textContent = t.plays ? `${t.plays} ship${t.plays === 1 ? '' : 's'} listened` : '';
@@ -306,7 +313,7 @@ const sum = p => { const n = p.items.length; return `${n} song${n === 1 ? '' : '
 /* a row of playlists, newest first */
 function shelf(v, whos) {
   const l = whos.flatMap(who => [...listsOf(who).values()].map(p => ({ who, p }))).filter(x => x.p.items.length || x.who === S.ship).sort((a, b) => b.p.at - a.p.at).slice(0, 30);
-  if (l.length) v.append(h('div', { class: 'shelf' }, l.map(({ who, p }) => h('a', { class: 'plist', href: lhref(who, p.id) }, cover(who, { art: listArt(p) }), h('b', { class: 'ell' }, p.title), h('span', { class: 'ell dim' }, short(who) + ' · ' + p.items.length)))));
+  if (l.length) v.append(h('div', { class: 'shelf' }, l.map(({ who, p }) => h('a', { class: 'plist', href: lhref(who, p.id) }, cover(who, { art: listArt(p) }), h('b', { class: 'ell' }, p.title), h('span', { class: 'ell dim' }, short(who) + ' · ' + p.items.length, tag(who, p))))));
 }
 const sameSong = (i, who, id) => i.who === who && i.track.id === id;
 function addBtn(who, id) { return WEB ? null : h('button', { 'aria-label': 'Add to playlist', title: 'Add to playlist', onclick: () => askList(who, id) }, icon('plus')); }
@@ -324,18 +331,20 @@ function pageList(v, who, id) {
   if (!p) return v.append(none(!mine && (!s || s.status === 'wait') ? `Waiting for ${short(who)}.` : 'That playlist is gone.'));
   const q = () => ((get() || p).items).map(i => ({ who: i.who, id: i.track.id, t: i.track }));
   const set = items => act({ do: 'list-set', id, items: items.map(i => ({ ship: i.who, id: i.track.id })) });
+  const setLevel = level => { const n = get().items.filter(i => i.who === S.ship && rank(i.track.level) < rank(level)).length; return act({ do: 'list-level', id, level, on: !!n && confirm(`${n} of your songs in it ${n === 1 ? 'is' : 'are'} more private than that. Set ${n === 1 ? 'it' : 'them'} to ${levelName(level)} too?`) }); };
+  const shy = i => mine && reach(i) < rank(p.level);
   const move = (n, d) => { const l = [...get().items], [x] = l.splice(n, 1); l.splice(n + d, 0, x); set(l); };
   v.append(...[h('article', { class: 'big lst' }, cover(who, { art: listArt(p) }), h('div', {},
     h('div', { class: 'head' }, h('button', { class: 'play', 'aria-label': 'Play all', disabled: !p.items.length, onclick: () => playAll(q()) }, icon('play')), h('div', { class: 'grow' }, h('h2', {}, p.title), h('div', { class: 'by ell' }, h('a', { class: 'mono', href: href(who) }, short(who)), ' · ' + sum(p)))),
     p.about ? h('p', { class: 'about' }, p.about) : null,
-    mine ? h('div', { class: 'who links' }, linkBtns(S.web.front || S.web.lists.includes(id), { do: 'list-publish', id }, '/shortwave/list/' + id, S.web.front && 'Your whole page is public'), h('a', { class: 'btn', href: `#/edit-list/${id}` }, icon('pen'), 'Edit'), h('button', { class: 'btn', onclick: () => dropList(id) }, icon('x'), 'Delete')) : null,
-    mine && (S.web.front || S.web.lists.includes(id)) && p.items.some(i => i.who !== S.ship && !i.track.open) ? h('p', { class: 'dim' }, 'Dimmed songs won’t show on the public page. Their ships keep them on Shortwave.') : null)),
+    mine ? h('div', { class: 'who links' }, levelMenu(p.level, setLevel), p.level === 'public' ? copyBtn('/shortwave/list/' + id) : null, h('a', { class: 'btn', href: `#/edit-list/${id}` }, icon('pen'), 'Edit'), h('button', { class: 'btn', onclick: () => dropList(id) }, icon('x'), 'Delete')) : null,
+    p.items.some(shy) ? h('p', { class: 'dim' }, 'Dimmed songs are more private than the playlist, so not everyone sees them.') : null)),
     !p.items.length ? none('Empty. Add songs with the + on any track.') : null,
-    h('ol', { class: 'songs' }, p.items.map((i, n) => h('li', { class: 'song' + (mine && (S.web.front || S.web.lists.includes(id)) && i.who !== S.ship && !i.track.open ? ' shy' : ''), 'data-song': `${i.who} ${i.track.id}` }, h('span', { class: 'mono dim n' }, String(n + 1)), playBtn(i.who, i.track.id, q), cover(i.who, i.track),
-      h('div', { class: 'grow' }, h('a', { class: 'ell', href: WEB && i.who !== S.host ? null : href(i.who, i.track.id) }, i.track.title), h('span', { class: 'ell dim' }, i.track.artist ? i.track.artist + ' · ' : '', h('span', { class: 'mono' }, short(i.who)))),
+    h('ol', { class: 'songs' }, p.items.map((i, n) => h('li', { class: 'song' + (shy(i) ? ' shy' : ''), 'data-song': `${i.who} ${i.track.id}` }, h('span', { class: 'mono dim n' }, String(n + 1)), playBtn(i.who, i.track.id, q), cover(i.who, i.track),
+      h('div', { class: 'grow' }, h('a', { class: 'ell', href: WEB && i.who !== S.host ? null : href(i.who, i.track.id) }, i.track.title), h('span', { class: 'ell dim' }, i.track.artist ? i.track.artist + ' · ' : '', h('span', { class: 'mono' }, short(i.who)), tag(i.who, i.track))),
       h('span', { class: 'mono dim' }, mmss(i.track.ms)),
       mine ? h('span', { class: 'mv' }, h('button', { 'aria-label': 'Move up', disabled: !n, onclick: () => move(n, -1) }, icon('less')), h('button', { 'aria-label': 'Move down', disabled: n === p.items.length - 1, onclick: () => move(n, 1) }, icon('more')), h('button', { 'aria-label': 'Remove', onclick: () => set(get().items.filter(x => x !== get().items[n])) }, icon('x'))) : addBtn(i.who, i.track.id)))),
-    p.hidden ? h('p', { class: 'dim' }, `${p.hidden} more on Shortwave.`) : null].filter(Boolean));
+    p.hidden ? h('p', { class: 'dim' }, `${p.hidden} more not on the web.`) : null].filter(Boolean));
 }
 async function dropList(id) {
   const p = S.lists.get(id); if (!p || !confirm(`Delete “${p.title}”? The songs stay.`)) return;
@@ -376,9 +385,10 @@ const slug = s => s.normalize('NFKD').replace(/\p{M}/gu, '').replace(/[^\w]+/g, 
 const newKey = (title, ext) => `shortwave/${Date.now().toString(36)}-${slug(title)}.${ext}`;
 /* which playlist new tracks go in: '' none, a number, or 'new' with a name */
 const INTO = { list: '', name: '' };
+const shareLevel = () => { const l = localStorage.getItem('sw-level'); return rank(l) < 0 || (l === 'pals' && !S.web.pals) ? 'urbit' : l; };
 const albumName = () => { const a = new Set(DRAFTS.map(d => d.album)); return a.size === 1 ? [...a][0] : ''; };
 async function fileAway(id) {
-  if (INTO.list === 'new') { const title = INTO.name.trim() || albumName() || 'Untitled'; if (!await act({ do: 'list-make', title })) return; INTO.list = String(act.id); INTO.name = ''; }
+  if (INTO.list === 'new') { const title = INTO.name.trim() || albumName() || 'Untitled'; if (!await act({ do: 'list-make', title, level: shareLevel() })) return; INTO.list = String(act.id); INTO.name = ''; }
   if (INTO.list) await act({ do: 'list-add', list: +INTO.list, ship: S.ship, id });
 }
 async function shareAll() {
@@ -398,7 +408,7 @@ async function share(d, more) {
     let art = '';
     if (d.artBlob) { const k = newKey(d.title, 'jpg'); put.push({ bucket: c.currentBucket, key: k }); await s3Put(c, k, d.artBlob, S3_TYPES.jpg); art = s3Public(c, k); }
     if (!await canPlay(s3Public(c, at))) throw new Error('The bucket took the file but won’t serve it publicly');
-    if (!await act({ do: 'share', title: d.title.trim(), artist: d.artist.trim(), about: d.about.trim(), audio: s3Public(c, at), art, type, size: d.file.size, ms: d.ms, peaks: d.peaks, files: put })) throw new Error('Your ship didn’t take it');
+    if (!await act({ do: 'share', level: shareLevel(), title: d.title.trim(), artist: d.artist.trim(), about: d.about.trim(), audio: s3Public(c, at), art, type, size: d.file.size, ms: d.ms, peaks: d.peaks, files: put })) throw new Error('Your ship didn’t take it');
     localStorage.setItem('sw-artist', d.artist.trim()); const into = INTO.list; await fileAway(act.id);
     DRAFTS.splice(DRAFTS.indexOf(d), 1); if (DRAFTS.length) render();
     loadState().then(() => { if (more) return; if (route()[0] === 'share' && !DRAFTS.length) { const l = INTO.list; Object.assign(INTO, { list: '', name: '' }); location.hash = into ? lhref(S.ship, l) : href(S.ship); } else render(); });
@@ -415,7 +425,7 @@ function pageShare(v) {
   if (DRAFTS.length) {
     const name = h('input', { class: 'inp', placeholder: albumName() || 'Playlist name', value: INTO.name, maxLength: 100, 'aria-label': 'Playlist name', hidden: INTO.list !== 'new', oninput: () => { INTO.name = name.value; } });
     const sel = h('select', { class: 'inp', 'aria-label': 'Playlist', onchange: () => { INTO.list = sel.value; name.hidden = INTO.list !== 'new'; } }, [['', 'No playlist'], ['new', albumName() ? `New: ${albumName()}` : 'New playlist'], ...[...S.lists.values()].map(p => [String(p.id), p.title])].map(([k, t]) => h('option', { value: k, selected: k === INTO.list }, t)));
-    v.append(h('div', { class: 'into' }, sel, name, h('span', { class: 'grow' }), DRAFTS.length > 1 ? h('button', { class: 'btn red', disabled: DRAFTS.some(d => d.state === 'up' || d.state === 'read'), onclick: shareAll }, `Share all ${DRAFTS.length}`) : null));
+    v.append(h('div', { class: 'into' }, levelMenu(shareLevel(), l => localStorage.setItem('sw-level', l)), sel, name, h('span', { class: 'grow' }), DRAFTS.length > 1 ? h('button', { class: 'btn red', disabled: DRAFTS.some(d => d.state === 'up' || d.state === 'read'), onclick: shareAll }, `Share all ${DRAFTS.length}`) : null));
   }
   for (const d of DRAFTS) {
     const w = wave(() => d, { flat: true }), busy = d.state === 'up'; d.bar = h('i', { style: `width:${d.p * 100}%` });

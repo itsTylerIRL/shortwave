@@ -8,13 +8,15 @@ Share music from your own Urbit ship. Upload mp3 and wav files to your S3 bucket
 - **Every ship is a station.** Type a ship to look at its tracks; follow it to keep it on the dial and in your feed. New tracks, likes and comments arrive live.
 - **Comments sit at a moment in the track** and pop up as it plays. They are pokes, so ames vouches for who wrote them. You can delete any comment on your tracks, and block ships.
 - **Playlists** hold songs from any ship: your own albums, or things you've collected. Dropping in a batch of files can make one from their album tag. Collected songs stay on their owner's bucket and follow the owner's edits; if they delete one, it drops out.
-- **Public links, if you want them.** Make one track or your whole page public and anyone can open it in a browser, no Urbit needed: `/shortwave/<id>` and `/shortwave` on your ship. Visitors log in with their ship only to like or comment. Playlists can have public links too (`/shortwave/list/<id>`), which bring your own songs along; other ships' songs only show if those ships made them public. Everything is off until you turn it on.
+- **You choose who hears it**, for each track and playlist: **Private** (only you), **Pals** (mutual [%pals](https://github.com/Fang-/suite)), **Urbit** (any ship, the default) or **Public** (anyone with the link, no Urbit needed). Your ship never sends a track to a ship that may not have it.
+- **Public links** are `/shortwave/<id>` and `/shortwave/list/<id>` on your ship. You can also turn on a web page at `/shortwave` that lists everything Public. Visitors log in with their ship only to like or comment.
+- A playlist never opens up a song by itself: people see the songs in it that they may hear. Songs another ship keeps to its pals are never passed on.
 - Titles, artists and cover art are read from the file's ID3 tags.
 - Space plays and pauses; the arrow keys skip 5 seconds.
 
 ## What the bucket needs
 
-- **Public reads.** Other ships play the file from its public address. Shortwave asks for `public-read` on each upload and checks the result before sharing. Anyone with the address can fetch the file.
+- **Public reads.** Other ships play the file from its public address. Shortwave asks for `public-read` on each upload and checks the result before sharing. Anyone with the address can fetch the file, whatever level the track is: levels decide who your ship gives the address to.
 - **CORS** that lets your ship's address `PUT`. If uploads are refused, the page offers a rule to copy.
 - Storage hosted by Tlon isn't supported.
 
@@ -36,6 +38,6 @@ It runs at `/apps/shortwave`. `./dev.sh [pier] [tmux-session]` does the copy and
 
 ## How it works
 
-`desk/app/shortwave.hoon` publishes your tracks and playlists on `/v2/station`: everything first, then each change. Listeners run the same `+apply` on those changes as the host does. Likes, comments and listens are `%shortwave-action` pokes to the host. Listens are counted once per ship, and only the count is published.
+`desk/app/shortwave.hoon` publishes your tracks and playlists on `/v3/station/<listener>`: everything that listener may see first, then each change. Listeners run the same `+apply` on those changes as the host does. Likes, comments and listens are `%shortwave-action` pokes to the host. Listens are counted once per ship, and only the count is published.
 
 MIT
