@@ -2,7 +2,7 @@
     info+'Share music from your own ship. Upload mp3 and wav files to your S3 bucket, tune in to other ships, and leave comments on the waveform.'
     color+0xe8.4a1c
     image+'https://raw.githubusercontent.com/itsTylerIRL/shortwave/main/desk/web/icon.png'
-    version+[0 1 5]
+    version+[0 1 6]
     website+'https://github.com/itsTylerIRL/shortwave'
     license+'MIT'
     base+'shortwave'

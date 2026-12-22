@@ -202,7 +202,7 @@ function wave(get, o = {}) {
     },
     /* the comment being written, where it will land */
     compose(draft, btn) {
-      d = draft; here = btn; let held = false; const to = ms => { d.pos = Math.round(Math.min(len(get()), Math.max(0, ms))); w.put(); };
+      d = draft; here = btn; let held = false; const to = ms => { d.pos = Math.round(Math.min(len(get()), Math.max(0, ms))); d.set = true; w.put(); };
       put = h('div', { class: 'put', hidden: true, role: 'slider', tabIndex: 0, 'aria-label': 'Where your comment goes',
         onpointerdown: e => { if (e.button) return; e.preventDefault(); held = true; put.setPointerCapture(e.pointerId); },
         onpointermove: e => { if (held) to(share(e) * len(get())); }, onpointerup: () => { held = false; }, onpointercancel: () => { held = false; }, onclick: e => e.stopPropagation(),
@@ -233,7 +233,7 @@ function wave(get, o = {}) {
     el.addEventListener('pointermove', e => { if (e.pointerType === 'mouse') { hover = f(e); w.draw(); } });
     el.addEventListener('pointerleave', () => { hover = null; w.draw(); });
     el.addEventListener('mousedown', e => { if (d && d.on) e.preventDefault(); }); // stay in the comment box
-    el.addEventListener('click', e => { const ms = f(e) * len(get()); if (d && d.text) d.pos = Math.round(ms); play(o.who, o.id, ms, o.queue && o.queue()); w.tick(); });
+    el.addEventListener('click', e => { const ms = f(e) * len(get()); if (d) { d.pos = Math.round(ms); d.set = true; } play(o.who, o.id, ms, o.queue && o.queue()); w.tick(); });
   }
   el._wave = w; sizes.observe(el); WAVES.add(w); return w;
 }
@@ -248,22 +248,23 @@ const cover = (who, t) => { const box = h('span', { class: 'art' }), src = web(t
 /* where a new comment goes: where you're listening, or the start */
 const spot = (who, id) => isOn(who, id) ? Math.floor(A.currentTime * 1000) : 0;
 /* comments being written, kept here so a redraw doesn't lose them.
-   pos: where it was put. null: it rides along with the song */
+   pos: where it goes. it never moves by itself. set: they chose it, by clicking
+   the waveform, maybe before they came to the box */
 const SAYS = new Map();
 function sayBox(who, id, w) {
   if (WEB && !S.me) return h('button', { class: 'inp ask', onclick: askLogin }, 'Log in to comment');
   const k = `${who} ${id}`, d = SAYS.get(k) || { text: '', pos: null }; SAYS.set(k, d); d.on = false;
   const i = h('input', { class: 'inp', placeholder: 'Comment', maxLength: 500, autocomplete: 'off', 'aria-label': 'Comment', value: d.text,
-    onfocus: () => { d.on = true; w.put(); }, onblur: () => { if (i.isConnected) { d.on = false; w.put(); } },
-    oninput: () => { d.text = i.value; if (!d.text) d.pos = null; else d.pos ??= spot(who, id); w.put(); },
-    onkeydown: e => { if (e.key === 'Escape') { i.value = d.text = ''; d.pos = null; i.blur(); } } });
-  const here = h('button', { class: 'here', type: 'button', hidden: true, onmousedown: e => e.preventDefault(), onclick: () => { d.pos = spot(who, id); w.put(); } });
+    onfocus: () => { d.on = true; d.pos ??= spot(who, id); w.put(); }, onblur: () => { if (i.isConnected) { d.on = false; if (!d.text && !d.set) d.pos = null; w.put(); } },
+    oninput: () => { d.text = i.value; d.on = true; d.pos ??= spot(who, id); w.put(); },
+    onkeydown: e => { if (e.key === 'Escape') { i.value = d.text = ''; d.pos = null; d.set = false; i.blur(); } } });
+  const here = h('button', { class: 'here', type: 'button', hidden: true, onmousedown: e => e.preventDefault(), onclick: () => { d.pos = spot(who, id); d.set = true; w.put(); } });
   w.compose(d, here);
   return h('form', { onsubmit: async e => {
     e.preventDefault(); const text = i.value.trim(); if (!text) return;
     if (new TextEncoder().encode(text).length > 1000) return toast('Too long');
     i.disabled = true; const ok = await act({ do: 'comment', ship: who, id, pos: d.pos ?? spot(who, id), text }); i.disabled = false;
-    if (ok) { i.value = d.text = ''; d.pos = null; d.on = false; w.put(); }
+    if (ok) { i.value = d.text = ''; d.pos = null; d.set = d.on = false; w.put(); }
   } }, i, here);
 }
 function likeBtn(who, id) {
