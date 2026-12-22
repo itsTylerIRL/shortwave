@@ -2,7 +2,7 @@
 ::
 ::    the files live in the s3 bucket %storage has the keys to; the ship
 ::    holds everything else: titles, waveforms, likes and comments.  each
-::    ship hosts its own tracks and publishes them on /v1/tracks.  liking,
+::    ship hosts its own tracks and publishes them on /v2/station.  liking,
 ::    commenting and listening are pokes to the host, so ames vouches for
 ::    who did it, and the host passes the change on to everyone tuned in.
 ::
@@ -13,11 +13,15 @@
 ::      POST  /api/delete    {url}: a presigned DELETE, sent from the ship
 ::                           because buckets seldom let web pages do it
 ::
+::    playlists hold songs from any ship.  the ship stays tuned to every
+::    host it has songs from, so its copies follow theirs: see +settle
+::
 ::    public pages at /shortwave, for what the owner has made public:
 ::
 ::      GET   /shortwave             every track, if the whole page is public
 ::      GET   /shortwave/<id>        one track
-::      GET   /shortwave/api/state   /shortwave/api/state/<id>
+::      GET   /shortwave/list/<id>   a playlist
+::      GET   /shortwave/api/state   and /<id>, /list/<id>
 ::      POST  /shortwave/api/act     like, comment; needs an urbit login
 ::
 /-  *shortwave
@@ -25,29 +29,50 @@
 |%
 ::  follow: kept in the feed; otherwise we're only having a look
 ::  status: %wait no answer yet, %live, %nope they refused us
-+$  sub   [follow=? status=?(%wait %live %nope) =tracks]
++$  sub   [follow=? status=?(%wait %live %nope) =tracks lists=playlists]
 +$  file  [bucket=@t key=@t]
-+$  versioned-state  $%(state-0 state-1)
++$  versioned-state  $%(state-0 state-1 state-2)
+::  tracks before they had .open
++$  track-1
+  $:  id=@ud  title=@t  artist=@t  about=@t  audio=@t  art=@t  type=@t
+      size=@ud  ms=@ud  peaks=@t  at=@da  plays=@ud  likes=(set ship)
+      comments=(list comment)
+  ==
++$  tracks-1  (map @ud track-1)
++$  sub-1     [follow=? status=?(%wait %live %nope) tracks=tracks-1]
 +$  state-0
   $:  %0
       next=@ud
-      mine=tracks
+      mine=tracks-1
       files=(map @ud (list file))
       heard=(jug @ud ship)
       blocked=(set ship)
-      subs=(map ship sub)
+      subs=(map ship sub-1)
   ==
-::  open: tracks anyone with the link can see
-::  front: everything is public, on one page
 +$  state-1
   $:  %1
       next=@ud
+      mine=tracks-1
+      files=(map @ud (list file))
+      heard=(jug @ud ship)
+      blocked=(set ship)
+      subs=(map ship sub-1)
+      open=(set @ud)
+      front=?
+  ==
+::  open, open-lists: what anyone with the link can see
+::  front: everything is public, on one page
++$  state-2
+  $:  %2
+      next=@ud
       mine=tracks
+      lists=playlists
       files=(map @ud (list file))
       heard=(jug @ud ship)
       blocked=(set ship)
       subs=(map ship sub)
       open=(set @ud)
+      open-lists=(set @ud)
       front=?
   ==
 +$  card  card:agent:gall
@@ -65,10 +90,11 @@
       but=(unit [title=cord handler=path])
   ==
 ++  max-comments  2.000
+++  max-items     500
 --
 ::
 %-  agent:dbug
-=|  state-1
+=|  state-2
 =*  state  -
 ^-  agent:gall
 =<
@@ -89,12 +115,22 @@
   |=  =vase
   ^-  (quip card _this)
   =/  old  !<(versioned-state vase)
-  ?-    -.old
-      %1  `this(state old)
-      %0
-    :_  this(state [%1 next.old mine.old files.old heard.old blocked.old subs.old ~ |])
-    [%pass /eyre/connect %arvo %e %connect [~ /shortwave] dap.bowl]~
-  ==
+  ?:  ?=(%2 -.old)  `this(state old)
+  =/  one=state-1
+    ?:  ?=(%1 -.old)  old
+    [%1 next.old mine.old files.old heard.old blocked.old subs.old ~ |]
+  =.  state  (from-1:hc one)
+  =^  cards  state  settle:hc
+  ::  the old subscriptions spoke the old format
+  ::
+  =/  hosts=(list ship)  ~(tap in ~(key by subs))
+  =/  off=(list card)    (turn hosts leave:hc)
+  =/  on=(list card)     (turn hosts watch:hc)
+  =/  more=(list card)
+    :~  [%pass /eyre/connect %arvo %e %connect [~ /shortwave] dap.bowl]
+        [%give %kick ~[/v1/tracks] ~]
+    ==
+  [:(weld cards more off on) this]
 ::
 ++  on-poke
   |=  [=mark =vase]
@@ -116,10 +152,10 @@
   ?+    path  (on-watch:def path)
       [%http-response @ ~]  `this
       [%ui ~]               ?>(=(our src):bowl `this)
-      [%v1 %tracks ~]
+      [%v2 %station ~]
     ?<  (~(has in blocked) src.bowl)
     :_  this
-    [%give %fact ~ %shortwave-update !>(`update`[%init mine])]~
+    [%give %fact ~ %shortwave-update !>(`update`[%init mine lists])]~
   ==
 ::
 ++  on-agent
@@ -143,16 +179,23 @@
         %poke-ack  `this
         %kick      [[(watch:hc who)]~ this]
         %watch-ack
-      =.  status.u.s  ?~(p.sign %live %nope)
-      =?  tracks.u.s  ?=(^ p.sign)  ~
+      ::  it's only live once we've heard what they have
+      ::
+      ?~  p.sign  `this
+      =.  u.s  u.s(status %nope, tracks ~, lists ~)
       :_  this(subs (~(put by subs) who u.s))
       [(ui-sub:hc who u.s)]~
     ::
         %fact
       ?.  ?=(%shortwave-update p.cage.sign)  `this
       =/  u  !<(update q.cage.sign)
-      :_  this(subs (~(put by subs) who u.s(status %live, tracks (apply:hc tracks.u.s u))))
-      [(ui:hc who u)]~
+      =/  n  (apply:hc [tracks.u.s lists.u.s] u)
+      =.  u.s  u.s(status %live, tracks tracks.n, lists lists.n)
+      =.  subs  (~(put by subs) who u.s)
+      =/  say  ?:(?=(%init -.u) (ui-sub:hc who u.s) (ui:hc who u))
+      ?.  ?=(?(%init %track %gone) -.u)  [~[say] this]
+      =^  cards  state  settle:hc
+      [[say cards] this]
     ==
   ==
 ::
@@ -181,20 +224,47 @@
 --
 ::
 |_  =bowl:gall
+::  +from-1: tracks gain .open; what other ships had, we ask for again
+::
+++  from-1
+  |=  one=state-1
+  ^-  state-2
+  =/  ts  ~(val by mine.one)
+  =/  ss  ~(tap by subs.one)
+  =|  two=state-2
+  =:  next.two     next.one
+      files.two    files.one
+      heard.two    heard.one
+      blocked.two  blocked.one
+      open.two     open.one
+      front.two    front.one
+    ==
+  |-  ^-  state-2
+  ?^  ts
+    =/  t  i.ts
+    =/  new=track
+      :*  id.t  title.t  artist.t  about.t  audio.t  art.t  type.t  size.t
+          ms.t  peaks.t  at.t  plays.t  likes.t  comments.t  |
+      ==
+    $(ts t.ts, mine.two (~(put by mine.two) id.new new))
+  ?~  ss  two
+  $(ss t.ss, subs.two (~(put by subs.two) p.i.ss [follow.q.i.ss %wait ~ ~]))
 ::  +apply: what an update does to a ship's tracks.  hosts and listeners
 ::  both run this, so they can't drift apart
 ::
 ++  apply
-  |=  [ts=tracks u=update]
-  ^-  tracks
+  |=  [s=station u=update]
+  ^-  station
   =/  with
     |=  [id=@ud f=$-(track track)]
-    =/  t  (~(get by ts) id)
-    ?~(t ts (~(put by ts) id (f u.t)))
+    =/  t  (~(get by tracks.s) id)
+    ?~(t s s(tracks (~(put by tracks.s) id (f u.t))))
   ?-    -.u
-      %init   tracks.u
-      %track  (~(put by ts) id.track.u track.u)
-      %gone   (~(del by ts) id.u)
+      %init    station.u
+      %track   s(tracks (~(put by tracks.s) id.track.u track.u))
+      %gone    s(tracks (~(del by tracks.s) id.u))
+      %list    s(lists (~(put by lists.s) id.playlist.u playlist.u))
+      %unlist  s(lists (~(del by lists.s) id.u))
       %plays  (with id.u |=(t=track t(plays n.u)))
       %comment
     (with id.u |=(t=track t(comments [comment.u comments.t])))
@@ -208,16 +278,92 @@
 ::
 ++  spread
   |=  u=update
-  ^-  (quip card state-1)
-  :_  state(mine (apply mine u))
-  :~  [%give %fact ~[/v1/tracks] %shortwave-update !>(u)]
+  ^-  (quip card state-2)
+  =/  n  (apply [mine lists] u)
+  :_  state(mine tracks.n, lists lists.n)
+  :~  [%give %fact ~[/v2/station] %shortwave-update !>(u)]
       (ui our.bowl u)
   ==
+::  +settle: make everything agree after a change.  a track's .open says
+::  whether the web may have it; a playlist's songs match their hosts'
+::
+++  settle
+  ^-  (quip card state-2)
+  =|  out=(list card)
+  =/  ts=(list track)  ~(val by mine)
+  |-  ^-  (quip card state-2)
+  ?^  ts
+    =/  want  (shown id.i.ts)
+    ?:  =(want open.i.ts)  $(ts t.ts)
+    =^  cards  state  (spread %track i.ts(open want))
+    $(ts t.ts, out (weld out cards))
+  =/  ls=(list playlist)  ~(val by lists)
+  |-  ^-  (quip card state-2)
+  ?~  ls  [out state]
+  =/  new=(list item)  (murn items.i.ls fresh)
+  ?:  =(new items.i.ls)  $(ls t.ls)
+  =^  cards  state  (spread %list i.ls(items new))
+  $(ls t.ls, out (weld out cards))
+::  +fresh: a song as its host has it now.  ~ if they took it down; as it
+::  was if we haven't heard from them
+::
+++  fresh
+  |=  i=item
+  ^-  (unit item)
+  =/  ts=(unit tracks)
+    ?:  =(our.bowl who.i)  `mine
+    =/  s  (~(get by subs) who.i)
+    ?.  &(?=(^ s) ?=(%live status.u.s))  ~
+    `tracks.u.s
+  ?~  ts  `i
+  =/  t  (~(get by u.ts) id.track.i)
+  ?~(t ~ `i(track (slim u.t)))
+++  slim
+  |=  t=track
+  ^-  track
+  t(about '', plays 0, likes ~, comments ~)
+::  +needed: do we have songs of theirs in a playlist?
+::
+++  needed
+  |=  who=ship
+  ^-  ?
+  (lien ~(val by lists) |=(p=playlist (lien items.p |=(i=item =(who who.i)))))
+::  +seek: a song, wherever we've come across it.  someone else's playlist
+::  can't tell us whether its host lets the web have it
+::
+++  seek
+  |=  [who=ship id=@ud]
+  ^-  (unit item)
+  =/  t=(unit track)
+    ?:  =(our.bowl who)  (~(get by mine) id)
+    =/  s  (~(get by subs) who)
+    ?~(s ~ (~(get by tracks.u.s) id))
+  ?^  t  `[who (slim u.t)]
+  =/  is=(list item)
+    %-  zing
+    ^-  (list (list item))
+    %+  turn
+      `(list playlist)`(zing `(list (list playlist))`(turn ~(val by subs) |=(s=sub ~(val by lists.s))))
+    |=(p=playlist items.p)
+  |-  ^-  (unit item)
+  ?~  is  ~
+  ?:  &(=(who who.i.is) =(id id.track.i.is))
+    `[who (slim track.i.is(open |))]
+  $(is t.is)
+::  +keep: stay tuned to a ship we have songs from
+::
+++  keep
+  |=  who=ship
+  ^-  (quip card state-2)
+  ?:  |(=(our.bowl who) (~(has by subs) who))  `state
+  =/  s=sub  [| %wait ~ ~]
+  :_  state(subs (~(put by subs) who s))
+  ~[(watch who) (ui-sub who s)]
 ::  +take: someone (or us) did something to one of our tracks
 ::
 ++  take
   |=  [who=ship act=action]
-  ^-  (quip card state-1)
+  ^-  (quip card state-2)
   ?<  (~(has in blocked) who)
   =/  t  (~(got by mine) id.act)
   =*  d  deed.act
@@ -264,7 +410,7 @@
 ++  watch
   |=  who=ship
   ^-  card
-  [%pass /tune/(scot %p who) %agent [who dap.bowl] %watch /v1/tracks]
+  [%pass /tune/(scot %p who) %agent [who dap.bowl] %watch /v2/station]
 ++  leave
   |=  who=ship
   ^-  card
@@ -274,12 +420,12 @@
 ::
 ++  tune
   |=  [who=ship follow=?]
-  ^-  (quip card state-1)
+  ^-  (quip card state-2)
   =/  drop=(list ship)
     %+  murn  ~(tap by subs)
-    |=([s=ship =sub] ?:(|(follow.sub =(s who)) ~ `s))
+    |=([s=ship =sub] ?:(|(follow.sub =(s who) (needed s)) ~ `s))
   =/  old  (~(get by subs) who)
-  =/  new=sub  ?~(old [follow %wait ~] u.old(follow |(follow follow.u.old)))
+  =/  new=sub  ?~(old [follow %wait ~ ~] u.old(follow |(follow follow.u.old)))
   =/  ask=?  |(?=(~ old) ?=(%nope status.new))
   =?  status.new  ask  %wait
   =.  subs
@@ -297,7 +443,7 @@
 ::
 ++  handle
   |=  [eyre-id=@ta req=inbound-request:eyre]
-  ^-  (quip card state-1)
+  ^-  (quip card state-2)
   =/  give  (cury give-simple-payload:app:server eyre-id)
   =/  code  |=(n=@ud `(list card)`(give [[n ~] ~]))
   =/  full=(list @t)  site:(parse-request-line:server url.request.req)
@@ -325,7 +471,12 @@
     ?.  post  [(code 405) state]
     =/  res  (act jon)
     ?~  res  [(code 400) state]
-    [(weld -.u.res (code 204)) +.u.res]
+    =.  state  +.u.res
+    =^  cards  state  settle
+    ::  if it made something, this is its id
+    ::
+    =/  made  (frond:enjs:format %id (numb:enjs:format (dec next)))
+    [:(weld -.u.res cards (give (json-response:gen:server made))) state]
   ::
       [%api %delete ~]
     ?.  post  [(code 405) state]
@@ -358,7 +509,7 @@
 ::
 ++  public
   |=  [eyre-id=@ta req=inbound-request:eyre site=(list @t)]
-  ^-  (quip card state-1)
+  ^-  (quip card state-2)
   =/  give  (cury give-simple-payload:app:server eyre-id)
   =/  code  |=(n=@ud `(list card)`(give [[n ~] ~]))
   =/  gone=simple-payload:http
@@ -383,7 +534,7 @@
   :_  state
   %-  give
   ?+    site  gone
-      ~                ?.(front gone (public-page ~))
+      ~                ?.(front gone (public-page %all ~))
       [%app ~]         (ok 'text/javascript' /web/app/js)
       [%s3 ~]          (ok 'text/javascript' /web/s3/js)
       [%audio ~]       (ok 'text/javascript' /web/audio/js)
@@ -392,21 +543,53 @@
       [%icon ~]        (ok 'image/png' /web/icon/png)
       [%signed-in ~]   (ok 'text/html' /web/signed-in/html)
       [%signed ~]      (ok 'text/javascript' /web/signed/js)
-      [%api %state ~]  ?.(front gone (public-state ~))
+      [%api %state ~]  ?.(front gone (public-state %all ~))
       [%api %state @ ~]
     =/  id  (rush i.t.t.site dem)
-    ?.(&(?=(^ id) (shown u.id)) gone (public-state id))
+    ?.(&(?=(^ id) (shown u.id)) gone (public-state %track u.id))
+  ::
+      [%api %state %list @ ~]
+    =/  id  (rush i.t.t.t.site dem)
+    ?.(&(?=(^ id) (shown-list u.id)) gone (public-state %list u.id))
+  ::
+      [%list @ ~]
+    =/  id  (rush i.t.site dem)
+    ?.(&(?=(^ id) (shown-list u.id)) gone (public-page %list u.id))
   ::
       [@ ~]
     =/  id  (rush i.site dem)
-    ?.(&(?=(^ id) (shown u.id)) gone (public-page id))
+    ?.(&(?=(^ id) (shown u.id)) gone (public-page %track u.id))
   ==
-::  +shown: may anyone see this track?
+::  +shown: may anyone see this track?  a public playlist brings our own
+::  songs along
 ::
 ++  shown
   |=  id=@ud
   ^-  ?
-  &((~(has by mine) id) |(front (~(has in open) id)))
+  ?&  (~(has by mine) id)
+      ?|  front
+          (~(has in open) id)
+          %+  lien  ~(tap in open-lists)
+          |=  l=@ud
+          =/  p  (~(get by lists) l)
+          ?~  p  |
+          (lien items.u.p |=(i=item &(=(our.bowl who.i) =(id id.track.i))))
+  ==  ==
+++  shown-list
+  |=  id=@ud
+  ^-  ?
+  &((~(has by lists) id) |(front (~(has in open-lists) id)))
++$  what  $%([%all ~] [%track id=@ud] [%list id=@ud])
+::  +public-list: a playlist without the songs whose hosts keep them off
+::  the web
+::
+++  public-list
+  |=  p=playlist
+  ^-  json
+  =/  ok  (skim items.p |=(i=item |(=(our.bowl who.i) open.track.i)))
+  =/  o  (list-json p(items ok))
+  ?>  ?=(%o -.o)
+  o(p (~(put by p.o) 'hidden' (numb:enjs:format (^sub (lent items.p) (lent ok)))))
 ::  +guest: a made-up identity eyre gives visitors who aren't logged in: our
 ::  scrambled name in the low bytes, random above (from %guestbook)
 ::
@@ -422,11 +605,17 @@
 ::  the others, and likes are a number, not a list of ships
 ::
 ++  public-state
-  |=  id=(unit @ud)
+  |=  w=what
   ^-  simple-payload:http
+  =/  ps=(list playlist)
+    ?:  |(front ?=(%all -.w))  ~(val by lists)
+    ?:  ?=(%track -.w)  ~
+    ~[(~(got by lists) id.w)]
   =/  ts=(list track)
-    ?:  |(front ?=(~ id))  ~(val by mine)
-    ~[(~(got by mine) u.id)]
+    ?:  |(front ?=(%all -.w))  ~(val by mine)
+    ?:  ?=(%track -.w)  ~[(~(got by mine) id.w)]
+    %+  murn  items:(~(got by lists) id.w)
+    |=(i=item ?.(=(our.bowl who.i) ~ (~(get by mine) id.track.i)))
   =/  me=(unit @p)  ?:((guest src.bowl) ~ `src.bowl)
   =,  enjs:format
   =/  j=json
@@ -434,6 +623,7 @@
     :~  host+s+(scot %p our.bowl)
         me+?~(me ~ s+(scot %p u.me))
         station+b+front
+        lists+a+(turn ps public-list)
         :-  %tracks
         :-  %a
         %+  turn  ts
@@ -450,19 +640,29 @@
 ::  previews
 ::
 ++  public-page
-  |=  id=(unit @ud)
+  |=  w=what
   ^-  simple-payload:http
-  =/  t=(unit track)  ?~(id ~ (~(get by mine) u.id))
+  =/  t=(unit track)     ?.(?=(%track -.w) ~ (~(get by mine) id.w))
+  =/  l=(unit playlist)  ?.(?=(%list -.w) ~ (~(get by lists) id.w))
   =/  who=tape  (cite:title our.bowl)
   =/  name=tape
+    ?^  l  (trip title.u.l)
     ?~  t  "{who} on Shortwave"
     ?:  =('' artist.u.t)  (trip title.u.t)
     "{(trip title.u.t)} by {(trip artist.u.t)}"
   =/  about=tape
+    ?^  l
+      ?:  =('' about.u.l)  "Playlist by {who} on Shortwave"
+      (tufa (scag 200 (tuba (trip about.u.l))))
     ?~  t  "{(a-co:co ~(wyt by mine))} tracks"
     ?:  =('' about.u.t)  "{who} on Shortwave"
     (tufa (scag 200 (tuba (trip about.u.t))))
-  =/  art=tape  ?~(t "" (trip art.u.t))
+  =/  art=tape
+    ?^  l
+      ?:  !=('' art.u.l)  (trip art.u.l)
+      =/  is  (skim items.u.l |=(i=item &(!=('' art.track.i) |(=(our.bowl who.i) open.track.i))))
+      ?~(is "" (trip art.track.i.is))
+    ?~(t "" (trip art.u.t))
   =/  m=manx
     ;html(lang "en")
       ;head
@@ -470,7 +670,7 @@
         ;meta(name "viewport", content "width=device-width, initial-scale=1, viewport-fit=cover");
         ;title:"{name}"
         ;meta(property "og:site_name", content "Shortwave");
-        ;meta(property "og:type", content "{?~(t "website" "music.song")}");
+        ;meta(property "og:type", content "{?^(l "music.playlist" ?~(t "website" "music.song"))}");
         ;meta(property "og:title", content "{name}");
         ;meta(property "og:description", content "{about}");
         ;*  ?~  art  ~
@@ -527,7 +727,7 @@
 ::
 ++  act
   |=  j=json
-  ^-  (unit (quip card state-1))
+  ^-  (unit (quip card state-2))
   =/  do  (str j 'do')
   =/  who=(unit ship)  (slaw %p (str j 'ship'))
   =/  id  (num j 'id')
@@ -571,6 +771,65 @@
     =.  open  ?:((yes j) (~(put in open) u.id) (~(del in open) u.id))
     `[~[ui-web] state]
   ::
+      %list-publish
+    ?~  id  ~
+    ?.  (~(has by lists) u.id)  ~
+    =.  open-lists
+      ?:((yes j) (~(put in open-lists) u.id) (~(del in open-lists) u.id))
+    `[~[ui-web] state]
+  ::
+      %list-make
+    =/  p=playlist  [next (str j 'title') (str j 'about') '' now.bowl ~]
+    ?.  (sane-list p)  ~
+    =.  next  +(next)
+    `(spread %list p)
+  ::
+      %list-edit
+    ?~  id  ~
+    =/  p  (~(get by lists) u.id)
+    ?~  p  ~
+    =/  n  u.p(title (str j 'title'), about (str j 'about'), art (str j 'art'))
+    ?.  (sane-list n)  ~
+    =.  files  (~(put by files) u.id (parse-files j))
+    `(spread %list n)
+  ::
+      %list-delete
+    ?~  id  ~
+    ?.  (~(has by lists) u.id)  ~
+    =.  files  (~(del by files) u.id)
+    =.  open-lists  (~(del in open-lists) u.id)
+    `(spread %unlist u.id)
+  ::
+      %list-add
+    =/  l  (num j 'list')
+    ?:  |(?=(~ id) ?=(~ who) ?=(~ l))  ~
+    =/  p  (~(get by lists) u.l)
+    =/  i  (seek u.who u.id)
+    ?:  |(?=(~ p) ?=(~ i))  ~
+    ?:  (lien items.u.p |=(x=item &(=(u.who who.x) =(u.id id.track.x))))
+      `[~ state]
+    ?:  (gte (lent items.u.p) max-items)  ~
+    =^  cards  state  (keep u.who)
+    =^  more   state  (spread %list u.p(items (snoc items.u.p u.i)))
+    `[(weld cards more) state]
+  ::
+  ::  put its songs in this order, leaving out any not named
+  ::
+      %list-set
+    ?~  id  ~
+    =/  p  (~(get by lists) u.id)
+    =/  v  (get j 'items')
+    ?.  &(?=(^ p) ?=([~ %a *] v))  ~
+    =/  new=(list item)
+      %+  murn  p.u.v
+      |=  k=json
+      =/  w  (slaw %p (str k 'ship'))
+      =/  n  (num k 'id')
+      =/  is  (skim items.u.p |=(x=item &(=(w `who.x) =(n `id.track.x))))
+      ?~(is ~ `i.is)
+    ?:  (gth (lent new) (lent items.u.p))  ~
+    `(spread %list u.p(items new))
+  ::
       %station
     =.  front  (yes j)
     `[~[ui-web] state]
@@ -582,7 +841,13 @@
   ::
       %unfollow
     ?~  who  ~
-    ?.  (~(has by subs) u.who)  `[~ state]
+    =/  s  (~(get by subs) u.who)
+    ?~  s  `[~ state]
+    ::  their songs in our playlists still need them
+    ::
+    ?:  (needed u.who)
+      =.  follow.u.s  |
+      `[~[(ui-sub u.who u.s)] state(subs (~(put by subs) u.who u.s))]
     =.  subs  (~(del by subs) u.who)
     `[~[(leave u.who) (ui-off u.who)] state]
   ::
@@ -590,7 +855,7 @@
     ?~  who  ~
     ?:  =(our.bowl u.who)  ~
     =.  blocked  (~(put in blocked) u.who)
-    `[~[[%give %kick ~[/v1/tracks] who] ui-blocked] state]
+    `[~[[%give %kick ~[/v2/station] who] ui-blocked] state]
   ::
       %unblock
     ?~  who  ~
@@ -660,8 +925,17 @@
         0
         ~
         ~
+        |
     ==
   ?.(&((sane t) !=('' audio.t)) ~ `t)
+++  sane-list
+  |=  p=playlist
+  ^-  ?
+  ?&  !=('' title.p)
+      (lte (met 3 title.p) 300)
+      (lte (met 3 about.p) 5.000)
+      (lte (met 3 art.p) 2.000)
+  ==
 ++  sane
   |=  t=track
   ^-  ?
@@ -722,7 +996,7 @@
 ++  web-json
   ^-  json
   =,  enjs:format
-  (pairs ~[front+b+front open+a+(turn ~(tap in open) numb)])
+  (pairs ~[front+b+front open+a+(turn ~(tap in open) numb) lists+a+(turn ~(tap in open-lists) numb)])
 ++  ui-web
   ^-  card
   [%give %fact ~[/ui] %json !>((frond:enjs:format %web web-json))]
@@ -741,7 +1015,27 @@
   |=  =sub
   ^-  json
   %-  pairs:enjs:format
-  ~[follow+b+follow.sub status+s+status.sub tracks+(tracks-json tracks.sub)]
+  :~  follow+b+follow.sub
+      status+s+status.sub
+      tracks+(tracks-json tracks.sub)
+      lists+(lists-json lists.sub)
+  ==
+++  lists-json
+  |=  ps=playlists
+  ^-  json
+  a+(turn ~(val by ps) list-json)
+++  list-json
+  |=  p=playlist
+  ^-  json
+  =,  enjs:format
+  %-  pairs
+  :~  id+(numb id.p)
+      title+s+title.p
+      about+s+about.p
+      art+s+art.p
+      at+(time at.p)
+      items+a+(turn items.p |=(i=item (pairs ~[who+s+(scot %p who.i) track+(track-json track.i)])))
+  ==
 ++  update-json
   |=  u=update
   ^-  json
@@ -749,7 +1043,9 @@
   %-  pairs
   :-  kind+s+-.u
   ?-  -.u
-    %init       ~[tracks+(tracks-json tracks.u)]
+    %init       ~[tracks+(tracks-json tracks.station.u) lists+(lists-json lists.station.u)]
+    %list       ~[list+(list-json playlist.u)]
+    %unlist     ~[id+(numb id.u)]
     %track      ~[track+(track-json track.u)]
     %gone       ~[id+(numb id.u)]
     %comment    ~[id+(numb id.u) comment+(comment-json comment.u)]
@@ -787,6 +1083,7 @@
       plays+(numb plays.t)
       likes+(ships-json likes.t)
       comments+a+(turn comments.t comment-json)
+      open+b+open.t
   ==
 ::  +pals: the ships we've added in %pals, as suggestions
 ::
@@ -802,6 +1099,7 @@
   %-  pairs
   :~  ship+s+(scot %p our.bowl)
       mine+(tracks-json mine)
+      lists+(lists-json lists)
       blocked+(ships-json blocked)
       web+web-json
       pals+(ships-json pals)

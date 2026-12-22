@@ -5,6 +5,7 @@
 +$  comment  [id=@ud who=ship at=@da pos=@ud text=@t]
 ::  peaks: the waveform, two hex digits a bar.  comments: newest first
 ::  plays: how many ships have listened (which ones stays with the host)
+::  open: the host lets anyone on the web hear it
 +$  track
   $:  id=@ud
       title=@t
@@ -20,11 +21,27 @@
       plays=@ud
       likes=(set ship)
       comments=(list comment)
+      open=?
   ==
 +$  tracks  (map @ud track)
-::  facts on /v1/tracks: everything, then each change
+::  a song in a playlist, from any ship.  the track is a copy without its
+::  likes and comments, kept up to date by the playlist's host
++$  item  [who=ship =track]
++$  playlist
+  $:  id=@ud
+      title=@t
+      about=@t
+      art=@t
+      at=@da
+      items=(list item)
+  ==
++$  playlists  (map @ud playlist)
++$  station  [=tracks lists=playlists]
+::  facts on /v2/station: everything, then each change
 +$  update
-  $%  [%init =tracks]
+  $%  [%init =station]
+      [%list =playlist]
+      [%unlist id=@ud]
       [%track =track]
       [%gone id=@ud]
       [%comment id=@ud =comment]

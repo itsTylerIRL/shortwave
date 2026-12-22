@@ -23,7 +23,7 @@ async function analyse(file) {
 }
 const unpeak = s => { const o = []; for (let i = 0; i + 1 < s.length; i += 2) o.push((parseInt(s.slice(i, i + 2), 16) || 0) / 255); return o; };
 
-/* title, artist, album and cover out of an mp3's id3v2 tag (wavs sometimes carry
+/* title, artist, album, track number and cover out of an mp3's id3v2 tag (wavs sometimes carry
    one too, in an "id3 " chunk) */
 async function readTags(file) {
   const none = {};
@@ -61,7 +61,7 @@ async function readTags(file) {
       if (v === 4) { const fl = b[i + 9]; if (fl & 2) d = unsync(d); if (fl & 1) d = d.subarray(4); }
       i += hdr + n;
       if (!n) continue;
-      const k = { TIT2: 'title', TT2: 'title', TPE1: 'artist', TP1: 'artist', TALB: 'album', TAL: 'album' }[id];
+      const k = { TIT2: 'title', TT2: 'title', TPE1: 'artist', TP1: 'artist', TALB: 'album', TAL: 'album', TRCK: 'no', TRK: 'no' }[id];
       if (k) out[k] = text(d[0], d.subarray(1));
       else if ((id === 'APIC' || id === 'PIC') && !out.art) {
         let j = v2 ? 4 : end(d, 1, 0);

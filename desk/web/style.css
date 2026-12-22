@@ -102,6 +102,34 @@ main { max-width: 1112px; margin: 0 auto; padding: 0 16px 24px; }
 .cmt .x { color: var(--dim); align-self: center; padding: 8px; }
 .cmt .x:hover { color: var(--red); }
 
+/* playlists */
+.shelf { display: flex; gap: 14px; overflow-x: auto; padding: 16px 0; border-bottom: 1px solid var(--line); scrollbar-width: thin; }
+.plist { flex: 0 0 132px; min-width: 0; }
+.plist:hover { text-decoration: none; }
+.plist b, .plist .ell { display: block; }
+.plist b { margin-top: 6px; font-weight: 600; }
+.plist span.dim { font-size: 12px; }
+.lst { grid-template-columns: 200px minmax(0, 1fr); padding-bottom: 20px; }
+.lst .about { margin-top: 14px; }
+.play:disabled { opacity: .4; }
+.songs { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); }
+.song { display: flex; align-items: center; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.song .n { width: 22px; text-align: right; }
+.song .play { width: 34px; height: 34px; }
+.song .play svg.i { width: 15px; height: 15px; }
+.song .art { width: 40px; flex: none; }
+.song .grow > * { display: block; }
+.song .grow > .dim { font-size: 13px; }
+.song.on .grow > a { color: var(--red); }
+.song.shy { opacity: .5; }
+.song button:not(.play) { padding: 9px; color: var(--dim); }
+.song button:not(.play):hover { color: var(--ink); }
+.mv { display: flex; }
+.mv button:disabled { opacity: .3; }
+.pick { width: 100%; text-align: left; justify-content: flex-start; margin-bottom: 6px; }
+.into { display: flex; gap: 8px; align-items: center; margin-bottom: 4px; }
+.into .inp { width: auto; max-width: 240px; }
+
 /* sharing */
 .drop { border: 1px dashed var(--dim); border-radius: 4px; padding: 44px 16px; text-align: center; margin: 20px 0; width: 100%; display: block; }
 .drop:hover, .over .drop { border-color: var(--red); color: var(--red); }
@@ -142,6 +170,10 @@ main { max-width: 1112px; margin: 0 auto; padding: 0 16px 24px; }
   .trk .wave, .trk .foot { grid-column: 1 / -1; }
   .big { grid-template-columns: 1fr; gap: 14px; }
   .big .art { max-width: 340px; }
+  .lst .art { max-width: 200px; }
+  .song { gap: 8px; }
+  .song .n, .song .mv + .mono { display: none; }
+  .into { flex-wrap: wrap; }
   .big .wave { height: 104px; }
   .draft { grid-template-columns: 88px minmax(0, 1fr); }
   .draft .two { grid-template-columns: 1fr; }
