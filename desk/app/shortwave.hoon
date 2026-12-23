@@ -1223,7 +1223,9 @@
     =/  r  (mule |.((take src.bowl u.id u.d)))
     ?:  ?=(%| -.r)  [(code 403) state]
     [(weld -.p.r (code 204)) +.p.r]
-  ?.  ?=(%'GET' method.request.req)  [(code 405) state]
+  ::  sites that preview links ask for the headers first
+  ::
+  ?.  ?=(?(%'GET' %'HEAD') method.request.req)  [(code 405) state]
   :_  state
   %-  give
   ?+    site  gone
