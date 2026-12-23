@@ -12,6 +12,7 @@ function h(tag, a = {}, ...kids) {
   e.append(...kids.flat(9).filter(x => x != null && x !== false)); return e;
 }
 const PATHS = {
+  send: 'M1 1.500L15.500 8 1 14.500 3.200 8.900 9 8 3.200 7.100z',
   people: 'M6 2a3 3 0 110 6 3 3 0 010-6zM.5 14c0-3 2.300-5 5.500-5s5.500 2 5.500 5zM10 2.200a3 3 0 110 5.600 4.500 4.500 0 000-5.600zM12 9.300c2.100.6 3.500 2.300 3.500 4.700H13c0-1.900-.3-3.400-1-4.700z',
   play: 'M4 2l10 6-10 6z', pause: 'M3 2h4v12H3zM9 2h4v12H9z', next: 'M2 2l8 6-8 6zM11 2h3v12h-3z', prev: 'M14 2L6 8l8 6zM2 2h3v12H2z',
   heart: 'M8 14.2L1.9 8.1a3.7 3.7 0 015.2-5.2l.9.9.9-.9a3.7 3.7 0 015.2 5.2z', talk: 'M1.5 2h13v9H8l-3.8 3v-3H1.5z', down: 'M7 1h2v7l2.8-2.8 1.4 1.4L8 11.8 2.8 6.6l1.4-1.4L7 8zM2 13h12v2H2z',
@@ -368,7 +369,7 @@ function pageTrack(v, who, id) {
   const q = () => list(who).map(inQueue), w = wave(get, { who, id, pins: true, queue: q }), like = likeBtn(who, id), ears = h('span', { class: 'mono' }), cm = h('div', { class: 'cmts' }), mine = who === S.ship;
   v.append(...[h('article', { class: 'big' }, cover(who, t), h('div', {},
     h('div', { class: 'head' }, playBtn(who, id, q), h('div', { class: 'grow' }, h('h2', {}, t.title), byline(who, t))), w.el,
-    h('div', { class: 'foot' }, like, addBtn(who, id), ears, h('span', { class: 'grow' }), h('span', { class: 'mono' }, bytes(t.size)), h('a', { href: web(t.audio) || null, download: '', target: '_blank', rel: 'noopener noreferrer', 'aria-label': 'Download', title: 'Download' }, icon('down')),
+    h('div', { class: 'foot' }, like, addBtn(who, id), shareBtn(() => { const t = get(); return t && { title: t.title, by: t.artist || short(who), art: web(t.art), path: href(who, id), level: t.level, who }; }), ears, h('span', { class: 'grow' }), h('span', { class: 'mono' }, bytes(t.size)), h('a', { href: web(t.audio) || null, download: '', target: '_blank', rel: 'noopener noreferrer', 'aria-label': 'Download', title: 'Download' }, icon('down')),
       mine ? [h('a', { href: `${BASE}/edit/${id}`, 'aria-label': 'Edit', title: 'Edit' }, icon('pen')), h('button', { 'aria-label': 'Delete', title: 'Delete', onclick: () => remove(id) }, icon('x'))] : null))),
     mine ? h('div', { class: 'who links' }, levelMenu(t.level, level => act({ do: 'level', id, level })), t.level === 'public' ? copyBtn('/shortwave/' + key(t, id)) : null) : null,
     t.about ? h('p', { class: 'about' }, t.about) : null, h('div', { class: 'foot' }, sayBox(who, id, w)), cm].filter(Boolean));
@@ -423,7 +424,7 @@ function pageList(v, who, id) {
   const shy = i => mine && reach(i) < rank(p.level);
   const move = (n, d) => { const l = [...get().items], [x] = l.splice(n, 1); l.splice(n + d, 0, x); set(l); };
   v.append(...[h('article', { class: 'big lst' }, cover(who, { art: listArt(p) }), h('div', {},
-    h('div', { class: 'head' }, h('button', { class: 'play', 'aria-label': 'Play all', disabled: !p.items.length, onclick: () => playAll(q()) }, icon('play')), h('div', { class: 'grow' }, h('h2', {}, p.title), h('div', { class: 'by ell' }, h('a', { class: 'mono', href: href(who) }, short(who)), ' · ' + sum(p)))),
+    h('div', { class: 'head' }, h('button', { class: 'play', 'aria-label': 'Play all', disabled: !p.items.length, onclick: () => playAll(q()) }, icon('play')), h('div', { class: 'grow' }, h('h2', {}, p.title), h('div', { class: 'by ell' }, h('a', { class: 'mono', href: href(who) }, short(who)), ' · ' + sum(p))), shareBtn(() => { const p = get(); return p && { title: p.title, by: `${short(who)} · ${sum(p)}`, art: listArt(p), path: lhref(who, id), level: p.level, who }; })),
     p.about ? h('p', { class: 'about' }, p.about) : null,
     mine ? h('div', { class: 'who links' }, levelMenu(p.level, setLevel), p.level === 'public' ? copyBtn('/shortwave/list/' + key(p, id)) : null, h('a', { class: 'btn', href: `${BASE}/edit-list/${id}` }, icon('pen'), 'Edit'), h('button', { class: 'btn', onclick: () => dropList(id) }, icon('x'), 'Delete')) : null,
     p.items.some(shy) ? h('p', { class: 'dim' }, 'Dimmed songs are more private than the playlist, so not everyone sees them.') : null)),
@@ -584,7 +585,7 @@ function drawSet() {
     }
     const nd = $('.needle') || h('i', { class: 'needle' });
     const stn = (p, top, sub) => h('a', { class: `stn ${S.subs.get(p)?.status || ''}${at === p ? ' on' : ''}`, href: p ? href(p) : BASE, title: p || 'Everyone', 'aria-current': at === p ? 'page' : null }, h('b', {}, top), h('span', { class: 'ell' }, sub));
-    set.replaceChildren(stn('', 'ALL', 'everyone'), ...stns.map(p => stn(p, freq(p), short(p))), nd);
+    set.replaceChildren(stn('', 'ALL', 'following'), ...stns.map(p => stn(p, freq(p), short(p))), nd);
   }
   placeNeedle();
 }
@@ -592,6 +593,7 @@ function placeNeedle() { const on = $('.stn.on'), nd = $('.needle'); if (!nd) re
 addEventListener('resize', placeNeedle);
 let deckWave = null;
 function drawDeck() {
+  media();
   const d = $('#deck'), t = now(); d.hidden = !t; if (deckWave) { WAVES.delete(deckWave); sizes.unobserve(deckWave.el); deckWave = null; }
   if (!t) return d.replaceChildren();
   const { who, id } = P; deckWave = wave(now, { who, id, flat: true });
@@ -605,6 +607,29 @@ addEventListener('keydown', e => {
   if (e.key === ' ') { e.preventDefault(); A.paused ? A.play() : A.pause(); }
   if (e.key === 'ArrowRight') A.currentTime += 5; if (e.key === 'ArrowLeft') A.currentTime -= 5;
 });
+
+/* ---- inside Vantage ----
+   a desktop for urbit that runs apps in windows. it shows what's playing, moves us
+   between pages and sends songs to people (its docs/APPS.md) */
+let IN = [];
+const vtell = m => { if (!WEB && parent !== window) parent.postMessage(m, location.origin); };
+function media() {
+  if (!IN.includes('media')) return; const t = now(), { who, id } = P;
+  vtell({ vantage: 'media', media: t && { title: t.title, by: t.artist || short(who), art: web(t.art), path: href(who, id, t), playing: !A.paused, at: A.currentTime, len: len(t) / 1000, prev: canStep(-1), next: canStep(1) } });
+}
+for (const e of ['play', 'pause', 'seeked', 'loadedmetadata']) A.addEventListener(e, media);
+addEventListener('message', e => {
+  if (WEB || e.source !== parent || parent === window || e.origin !== location.origin || !e.data) return;
+  const m = e.data;
+  if (m.vantage === 'app') { IN = m.can || []; media(); if (S.ship) render(); }
+  if (m.vantage === 'go' && String(m.path).startsWith(BASE + '/')) nav(m.path);
+  if (m.vantage === 'media' && P.id) ({ play: () => play(P.who, P.id), pause: () => A.pause(), next: () => step(1), prev: () => step(-1), seek: () => { A.currentTime = m.at; } }[m.do] || (() => { }))();
+});
+/* .get: what it is now. private things stay put */
+function shareBtn(get) {
+  const x = get(); if (!IN.includes('share') || !x || x.level === 'private') return null;
+  return h('button', { 'aria-label': 'Send to someone', title: 'Send to someone', onclick: () => { const { level, who, ...m } = get() || x; vtell({ vantage: 'share', ...m, note: level === 'pals' ? `Only ${who === S.ship ? 'your' : short(who) + '’s'} pals can open this` : '' }); } }, icon('send'));
+}
 
 /* ---- where we are ---- */
 const route = () => {
@@ -649,5 +674,5 @@ if (WEB) {
   new BroadcastChannel('shortwave').onmessage = () => loadState().then(render);
   setInterval(() => { if (!document.hidden) refresh(); }, 30000);
 }
-unhash();
+unhash(); vtell({ vantage: 'app', can: ['go'] });
 loadState().then(() => { render(); if (!WEB) listen(); }).catch(() => $('#view').append(none('Your ship isn’t answering.')));

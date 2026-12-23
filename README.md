@@ -11,6 +11,8 @@ Share music from your own Urbit ship. Upload mp3 and wav files to your S3 bucket
 - **People** shows which of your [%pals](https://github.com/Fang-/suite) have Shortwave and how much they have for you to hear. Invite anyone else with a Tlon message; you see it before it's sent.
 - **Playlists** hold songs from any ship: your own albums, or things you've collected. Dropping in a batch of files can make one from their album tag. Collected songs stay on their owner's bucket and follow the owner's edits; if they delete one, it drops out.
 - **You choose who hears it**, for each track and playlist: **Private** (only you), **Pals** (mutual [%pals](https://github.com/Fang-/suite)), **Urbit** (any ship, the default) or **Public** (anyone with the link, no Urbit needed). Your ship never sends a track to a ship that may not have it.
+- **Notifications** for likes, comments and replies open the track. Someone who likes a track, takes it back and likes it again only counts once.
+- **In [Vantage](https://github.com/itsTylerIRL/vantage)**, what's playing shows in the header with controls, search finds songs, and a track or playlist can be sent to anyone on Tlon. A link to a song opens in the reader's own Shortwave.
 - **Public links** are `/shortwave/<song-name>` and `/shortwave/list/<playlist-name>` on your ship. If you rename something, its old link still works. You can also turn on a web page at `/shortwave` that lists everything Public. Visitors log in with their ship only to like or comment.
 - A playlist never opens up a song by itself: people see the songs in it that they may hear. Songs another ship keeps to its pals are never passed on.
 - Titles, artists and cover art are read from the file's ID3 tags.

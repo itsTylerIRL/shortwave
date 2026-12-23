@@ -10,6 +10,7 @@
 ::    web ui at /apps/shortwave, owner only:
 ::
 ::      GET   /api/state
+::      GET   /api/search?q= songs by title or artist, for vantage
 ::      POST  /api/act       {do, ...}, see +act
 ::      POST  /api/delete    {url}: a presigned DELETE, sent from the ship
 ::                           because buckets seldom let web pages do it
@@ -32,7 +33,7 @@
 ::  status: %wait no answer yet, %live, %nope they refused us
 +$  sub   [follow=? status=?(%wait %live %nope) =tracks lists=playlists]
 +$  file  [bucket=@t key=@t]
-+$  versioned-state  $%(state-0 state-1 state-2 state-3 state-4 state-5)
++$  versioned-state  $%(state-0 state-1 state-2 state-3 state-4 state-5 state-6)
 ::  comments before replies, and what held them
 +$  comment-4   [id=@ud who=ship at=@da pos=@ud text=@t]
 +$  track-4
@@ -153,6 +154,23 @@
       front=?
       found=(map ship @ud)
   ==
+::  liked: who has ever liked a track of ours, so we're told just once
++$  state-6
+  $:  %6
+      next=@ud
+      mine=tracks
+      lists=playlists
+      names=(map @t @ud)
+      list-names=(map @t @ud)
+      files=(map @ud (list file))
+      heard=(jug @ud ship)
+      blocked=(set ship)
+      subs=(map ship sub)
+      mutual=(set ship)
+      front=?
+      found=(map ship @ud)
+      liked=(jug @ud ship)
+  ==
 +$  card  card:agent:gall
 ::  mirrors of %hark's new-yarn action (sur/hark.hoon on %landscape)
 +$  hark-flag     (pair ship term)
@@ -172,7 +190,7 @@
 --
 ::
 %-  agent:dbug
-=|  state-5
+=|  state-6
 =*  state  -
 ^-  agent:gall
 =<
@@ -195,11 +213,13 @@
   |=  =vase
   ^-  (quip card _this)
   =/  old  !<(versioned-state vase)
-  ?:  ?=(%5 -.old)
+  =?  old  ?=(%5 -.old)  (from-5:hc old)
+  ?:  ?=(%6 -.old)
     =.  state  old
     =^  cards  state  (retry:hc ~(tap in ~(key by subs)))
     [:(weld cards pals-watch:hc hails:hc) this]
   =/  four=state-4
+    ?<  ?=(%5 -.old)
     ?:  ?=(%4 -.old)  old
     %-  from-3:hc
     ?:  ?=(%3 -.old)  old
@@ -332,7 +352,7 @@
       =.  u.s  u.s(status %live, tracks tracks.n, lists lists.n)
       =.  subs  (~(put by subs) who u.s)
       =/  say  ?:(?=(%init -.u) (ui-sub:hc who u.s) (ui:hc who u))
-      ?:  ?=(%comment -.u)  [[say (told:hc tracks.u.s id.u comment.u)] this]
+      ?:  ?=(%comment -.u)  [[say (told:hc who tracks.u.s id.u comment.u)] this]
       ?.  ?=(?(%init %track %gone) -.u)  [~[say] this]
       =^  cards  state  settle:hc
       [[say cards] this]
@@ -368,11 +388,21 @@
 --
 ::
 |_  =bowl:gall
+::  +from-5: we remember who has liked what
+::
+++  from-5
+  |=  old=state-5
+  ^-  state-6
+  =/  liked=(jug @ud ship)  (~(run by mine.old) |=(t=track likes.t))
+  :*  %6  next.old  mine.old  lists.old  names.old  list-names.old
+      files.old  heard.old  blocked.old  subs.old  mutual.old  front.old
+      found.old  liked
+  ==
 ::  +from-4: comments can answer each other
 ::
 ++  from-4
   |=  old=state-4
-  ^-  state-5
+  ^-  state-6
   =/  ts=(list track-4)     ~(val by mine.old)
   =/  ls=(list playlist-4)  ~(val by lists.old)
   =/  ss  ~(tap by subs.old)
@@ -384,7 +414,7 @@
     :*  id.t  title.t  artist.t  about.t  audio.t  art.t  type.t  size.t
         ms.t  peaks.t  at.t  plays.t  likes.t  cs  level.t  slug.t
     ==
-  =|  new=state-5
+  =|  new=state-6
   =:  next.new        next.old
       names.new       names.old
       list-names.new  list-names.old
@@ -394,14 +424,14 @@
       mutual.new      mutual.old
       front.new       front.old
     ==
-  |-  ^-  state-5
+  |-  ^-  state-6
   ?^  ts  $(ts t.ts, mine.new (~(put by mine.new) id.i.ts (up i.ts)))
   ?^  ls
     =/  l=playlist-4  i.ls
     =/  is=(list item)  (turn items.l |=(i=item-4 [who.i (up track.i)]))
     =/  p=playlist  [id.l title.l about.l art.l at.l level.l slug.l is]
     $(ls t.ls, lists.new (~(put by lists.new) id.p p))
-  ?~  ss  new
+  ?~  ss  new(liked (~(run by mine.new) |=(t=track likes.t)))
   $(ss t.ss, subs.new (~(put by subs.new) p.i.ss [follow.q.i.ss %wait ~ ~]))
 ::  +from-3: things get names for their links, oldest first
 ::
@@ -534,7 +564,7 @@
 ::
 ++  spread
   |=  u=update
-  ^-  (quip card state-5)
+  ^-  (quip card state-6)
   =^  u  state  (christen u)
   =/  old=station  [mine lists]
   =/  new=station  (apply old u)
@@ -565,7 +595,7 @@
 ::
 ++  christen
   |=  u=update
-  ^-  [update state-5]
+  ^-  [update state-6]
   ?+    -.u  [u state]
       %track
     =/  was  (~(get by mine) id.track.u)
@@ -749,7 +779,7 @@
 ::  they may see now
 ::
 ++  regard
-  ^-  (quip card state-5)
+  ^-  (quip card state-6)
   =/  now=(set ship)  mutuals
   =/  odd=(set ship)  (~(uni in (~(dif in now) mutual)) (~(dif in mutual) now))
   =.  mutual  now
@@ -811,10 +841,10 @@
 ::  songs match what their hosts have
 ::
 ++  settle
-  ^-  (quip card state-5)
+  ^-  (quip card state-6)
   =|  out=(list card)
   =/  ls=(list playlist)  ~(val by lists)
-  |-  ^-  (quip card state-5)
+  |-  ^-  (quip card state-6)
   ?~  ls  [out state]
   =/  new=(list item)  (murn items.i.ls fresh)
   ?:  =(new items.i.ls)  $(ls t.ls)
@@ -870,7 +900,7 @@
 ::
 ++  keep
   |=  who=ship
-  ^-  (quip card state-5)
+  ^-  (quip card state-6)
   ?:  |(=(our.bowl who) (~(has by subs) who))  `state
   =/  s=sub  [| %wait ~ ~]
   :_  state(subs (~(put by subs) who s))
@@ -879,7 +909,7 @@
 ::
 ++  take
   |=  [who=ship act=action]
-  ^-  (quip card state-5)
+  ^-  (quip card state-6)
   ?<  (~(has in blocked) who)
   =/  t  (~(got by mine) id.act)
   ?>  |(=(our.bowl who) (may (~(has in mutual) who) level.t))
@@ -887,7 +917,10 @@
   ?-    -.d
       %like
     ?:  =(on.d (~(has in likes.t) who))  `state
-    (spread %like id.t who on.d)
+    =/  new=?  &(on.d !(~(has ju liked) id.t who))
+    =?  liked  new  (~(put ju liked) id.t who)
+    =^  cards  state  (spread %like id.t who on.d)
+    [?.(new cards (weld cards (tell our.bowl who t ' liked ' ''))) state]
   ::
       %heard
     ?:  |(=(our.bowl who) (~(has ju heard) id.t who))  `state
@@ -916,29 +949,31 @@
     =.  next  +(next)
     =^  cards  state  (spread %comment id.t c)
     =/  what  ?:(&(?=(^ up) =(our.bowl who.u.up)) ' replied to you on ' ' commented on ')
-    [(weld cards (tell who t what text.d)) state]
+    [(weld cards (tell our.bowl who t what text.d)) state]
   ==
 ::  +told: did someone answer us, on a track that isn't ours?
 ::
 ++  told
-  |=  [ts=tracks id=@ud c=comment]
+  |=  [host=ship ts=tracks id=@ud c=comment]
   ^-  (list card)
   =/  t  (~(get by ts) id)
   ?:  |(?=(~ t) ?=(~ re.c))  ~
   ?.  (lien comments.u.t |=(x=comment &(=(id.x u.re.c) =(our.bowl who.x))))  ~
-  (tell who.c u.t ' replied to you on ' text.c)
-::  +tell: a notification for a comment on our track, or an answer to ours
+  (tell host who.c u.t ' replied to you on ' text.c)
+::  +tell: a notification: a like or comment on our track, or an answer to
+::  ours.  it opens the track
 ::
 ++  tell
-  |=  [who=ship t=track what=@t text=@t]
+  |=  [host=ship who=ship t=track what=@t text=@t]
   ^-  (list card)
   ?:  =(our.bowl who)  ~
   ?.  .^(? %gu /(scot %p our.bowl)/hark/(scot %da now.bowl)/$)  ~
   =/  act=hark-action-1
     :*  %new-yarn  &  &
         [~ ~ q.byk.bowl /track/(scot %ud id.t)]
+        ?:  =('' text)  ~[[%ship who] what [%emph title.t]]
         ~[[%ship who] what [%emph title.t] ': ' text]
-        /apps/shortwave
+        /apps/shortwave/(scot %p host)/[slug.t]
         ~
     ==
   [%pass /hark %agent [our.bowl %hark] %poke %hark-action-1 !>(act)]~
@@ -964,9 +999,9 @@
 ::
 ++  retry
   |=  who=(list ship)
-  ^-  (quip card state-5)
+  ^-  (quip card state-6)
   =|  out=(list card)
-  |-  ^-  (quip card state-5)
+  |-  ^-  (quip card state-6)
   ?~  who  [out state]
   =/  s  (~(get by subs) i.who)
   ?.  &(?=(^ s) ?=(%nope status.u.s))  $(who t.who)
@@ -977,7 +1012,7 @@
 ::
 ++  tune
   |=  [who=ship follow=?]
-  ^-  (quip card state-5)
+  ^-  (quip card state-6)
   =/  drop=(list ship)
     %+  murn  ~(tap by subs)
     |=([s=ship =sub] ?:(|(follow.sub =(s who) (needed s)) ~ `s))
@@ -1000,7 +1035,7 @@
 ::
 ++  handle
   |=  [eyre-id=@ta req=inbound-request:eyre]
-  ^-  (quip card state-5)
+  ^-  (quip card state-6)
   =/  give  (cury give-simple-payload:app:server eyre-id)
   =/  code  |=(n=@ud `(list card)`(give [[n ~] ~]))
   =/  full=(list @t)  site:(parse-request-line:server url.request.req)
@@ -1008,6 +1043,8 @@
   =/  site=(list @t)  ?.(?=([%apps %shortwave *] full) ~ t.t.full)
   ?.  authenticated.req
     ?:  ?=([%api *] site)  [(code 403) state]
+    =/  to  (outside site)
+    ?^  to  [(give (hop u.to)) state]
     [(give (login-redirect:gen:server request.req)) state]
   =/  jon=json
     ?~  body.request.req  ~
@@ -1031,6 +1068,9 @@
       [%style ~]    [(give (ok 'text/css' /web/style/css)) state]
       [%icon ~]     [(give (ok 'image/png' /web/icon/png)) state]
       [%api %state ~]  [(give (json-response:gen:server state-json)) state]
+      [%api %search ~]
+    =/  q  (~(get by (~(gas by *(map @t @t)) args:(parse-request-line:server url.request.req))) 'q')
+    [(give (json-response:gen:server (search-json (fall q '')))) state]
   ::
       [%api %act ~]
     ?.  post  [(code 405) state]
@@ -1052,6 +1092,58 @@
     :*  %pass  /s3/[eyre-id]  %arvo  %i
         %request  [%'DELETE' (keep-escapes url) ~ ~]  *outbound-config:iris
     ==
+  ==
+::
+::  +outside: the public page for a link to one of our own things, so that
+::  one link does for our listeners and for the web
+::
+++  outside
+  |=  site=(list @t)
+  ^-  (unit @t)
+  =/  us  (scot %p our.bowl)
+  ?+    site  ~
+      [@ @ ~]
+    ?.  =(us i.site)  ~
+    =/  id  (called names i.t.site)
+    ?.  &(?=(^ id) (shown u.id))  ~
+    `(cat 3 '/shortwave/' slug:(~(got by mine) u.id))
+  ::
+      [@ %list @ ~]
+    ?.  =(us i.site)  ~
+    =/  id  (called list-names i.t.t.site)
+    ?.  &(?=(^ id) (shown-list u.id))  ~
+    `(cat 3 '/shortwave/list/' slug:(~(got by lists) u.id))
+  ==
+::  +search-json: songs with all these words in their title or artist, for
+::  vantage's search.  accents and case don't matter, as in links
+::
+++  search-json
+  |=  q=@t
+  ^-  json
+  =/  said=(unit (list tape))
+    (rush (crip (slugify q)) (more hep (plus ;~(less hep prn))))
+  =/  words=(list tape)  ?~(said ~ u.said)
+  ?~  words  [%a ~]
+  =/  known=(list [who=ship =tracks])
+    [[our.bowl mine] (turn ~(tap by subs) |=([who=ship s=sub] [who tracks.s]))]
+  =/  all=(list [who=ship t=track])
+    %-  zing
+    ^-  (list (list [who=ship t=track]))
+    %+  turn  known
+    |=  [who=ship ts=tracks]
+    (turn ~(val by ts) |=(t=track [who t]))
+  =/  hits
+    %+  skim  all
+    |=  [who=ship t=track]
+    =/  hay=tape  (weld (trip slug.t) ['-' (slugify artist.t)])
+    (levy `(list tape)`words |=(w=tape ?=(^ (find w hay))))
+  :-  %a
+  %+  turn  (scag 8 (sort hits |=([a=[ship t=track] b=[ship t=track]] (gth at.t.a at.t.b))))
+  |=  [who=ship t=track]
+  %-  pairs:enjs:format
+  :~  title+s+title.t
+      sub+s+?:(=('' artist.t) (scot %p who) (rap 3 artist.t ' · ' (scot %p who) ~))
+      url+s+(rap 3 '/apps/shortwave/' (scot %p who) '/' ?:(=('' slug.t) (crip (a-co:co id.t)) slug.t) ~)
   ==
 ::
 ::  +moved: where an old link to one of our own things leads now
@@ -1110,7 +1202,7 @@
 ::
 ++  public
   |=  [eyre-id=@ta req=inbound-request:eyre site=(list @t)]
-  ^-  (quip card state-5)
+  ^-  (quip card state-6)
   =/  give  (cury give-simple-payload:app:server eyre-id)
   =/  code  |=(n=@ud `(list card)`(give [[n ~] ~]))
   =/  gone=simple-payload:http
@@ -1329,7 +1421,7 @@
 ::
 ++  act
   |=  j=json
-  ^-  (unit (quip card state-5))
+  ^-  (unit (quip card state-6))
   =/  do  (str j 'do')
   =/  who=(unit ship)  (slaw %p (str j 'ship'))
   =/  id  (num j 'id')
@@ -1362,6 +1454,7 @@
     ?.  (~(has by mine) u.id)  ~
     =.  files  (~(del by files) u.id)
     =.  heard  (~(del by heard) u.id)
+    =.  liked  (~(del by liked) u.id)
     `(spread %gone u.id)
   ::
   ::  who may have it
@@ -1490,12 +1583,12 @@
 ::
 ++  raise
   |=  [ids=(list @ud) =level up=?]
-  ^-  (quip card state-5)
+  ^-  (quip card state-6)
   =/  rank
     |=  l=^level
     ?-(l %private 0, %pals 1, %urbit 2, %public 3)
   =|  out=(list card)
-  |-  ^-  (quip card state-5)
+  |-  ^-  (quip card state-6)
   ?~  ids  [out state]
   =/  t  (~(get by mine) i.ids)
   ?:  |(?=(~ t) =(level level.u.t) &(up (gth (rank level.u.t) (rank level))))
