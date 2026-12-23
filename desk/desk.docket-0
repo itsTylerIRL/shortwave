@@ -1,9 +1,9 @@
 :~  title+'Shortwave'
     info+'Share music from your own ship. Tune in to other ships, make playlists and leave comments on the waveform. To upload mp3 and wav files you need your own S3 bucket; Tlon hosting\'s built-in storage won\'t do.'
     color+0xe8.4a1c
-    image+'https://raw.githubusercontent.com/itsTylerIRL/shortwave/main/desk/web/icon.png'
-    version+[0 1 9]
-    website+'https://github.com/itsTylerIRL/shortwave'
+    image+'https://raw.githubusercontent.com/nosfyl/shortwave/main/desk/web/icon.png'
+    version+[0 1 10]
+    website+'https://github.com/nosfyl/shortwave'
     license+'MIT'
     base+'shortwave'
     site+/apps/shortwave
